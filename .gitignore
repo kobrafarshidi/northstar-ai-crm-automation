@@ -1,0 +1,30 @@
+# Secrets and local environment files
+.env
+.env.*
+!.env.example
+!frontend/.env.local.example
+frontend/.env.local
+frontend/.env.*.local
+
+# Dependencies and generated output
+.venv/
+__pycache__/
+*.py[cod]
+node_modules/
+.next/
+.DS_Store
+
+# Local database backups
+backup_before_mvp.sql
+
+# IDE and editor settings
+.vscode/
+
+# Build and test artifacts
+.next/
+dist/
+build/
+coverage/
+.pytest_cache/
+.mypy_cache/
+*.log

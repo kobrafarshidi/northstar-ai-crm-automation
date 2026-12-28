@@ -1,0 +1,114 @@
+-- Initial schema for fresh databases. Existing Docker volumes are upgraded
+-- automatically by backend/app/schema.py on API startup.
+CREATE TABLE IF NOT EXISTS companies (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(180) NOT NULL,
+  website VARCHAR(255),
+  industry VARCHAR(120),
+  email VARCHAR(255),
+  phone VARCHAR(50),
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS contacts (
+  id BIGSERIAL PRIMARY KEY,
+  full_name VARCHAR(160) NOT NULL,
+  email VARCHAR(255),
+  phone VARCHAR(50),
+  job_title VARCHAR(120),
+  company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL,
+  notes TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS leads (
+  id BIGSERIAL PRIMARY KEY,
+  full_name VARCHAR(160) NOT NULL,
+  email VARCHAR(255),
+  phone VARCHAR(50),
+  company VARCHAR(180),
+  company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL,
+  contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL,
+  source VARCHAR(40) NOT NULL DEFAULT 'manual',
+  source_event_id VARCHAR(120),
+  message TEXT,
+  customer_need TEXT,
+  budget NUMERIC(12,2),
+  purchase_timeline VARCHAR(120),
+  status VARCHAR(40) NOT NULL DEFAULT 'new',
+  priority VARCHAR(20) NOT NULL DEFAULT 'unscored',
+  lead_score INTEGER CHECK (lead_score BETWEEN 0 AND 100),
+  ai_summary TEXT,
+  recommended_action TEXT,
+  assigned_to VARCHAR(160),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_source_event_id ON leads(source_event_id) WHERE source_event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_leads_created_at ON leads(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status);
+CREATE INDEX IF NOT EXISTS idx_leads_email ON leads(email);
+CREATE INDEX IF NOT EXISTS idx_leads_company_id ON leads(company_id);
+
+CREATE TABLE IF NOT EXISTS activities (
+  id BIGSERIAL PRIMARY KEY,
+  lead_id BIGINT NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  activity_type VARCHAR(50) NOT NULL,
+  description TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_activities_lead_id ON activities(lead_id);
+
+CREATE TABLE IF NOT EXISTS tasks (
+  id BIGSERIAL PRIMARY KEY,
+  title VARCHAR(200) NOT NULL,
+  description TEXT,
+  lead_id BIGINT REFERENCES leads(id) ON DELETE SET NULL,
+  due_at TIMESTAMPTZ,
+  priority VARCHAR(20) NOT NULL DEFAULT 'medium',
+  status VARCHAR(30) NOT NULL DEFAULT 'pending',
+  assigned_to VARCHAR(160),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_due_at ON tasks(due_at);
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+
+CREATE TABLE IF NOT EXISTS audit_logs (
+  id BIGSERIAL PRIMARY KEY,
+  entity_type VARCHAR(50) NOT NULL,
+  entity_id BIGINT NOT NULL,
+  action VARCHAR(50) NOT NULL,
+  actor VARCHAR(160) NOT NULL DEFAULT 'api',
+  details JSONB NOT NULL DEFAULT '{}'::jsonb,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_logs(entity_type, entity_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS webhook_events (
+  id BIGSERIAL PRIMARY KEY,
+  event_id VARCHAR(120) NOT NULL UNIQUE,
+  event_type VARCHAR(80) NOT NULL,
+  payload JSONB NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'received',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS outbox_events (
+  id BIGSERIAL PRIMARY KEY,
+  event_id VARCHAR(120) NOT NULL UNIQUE,
+  event_type VARCHAR(80) NOT NULL,
+  payload JSONB NOT NULL,
+  status VARCHAR(30) NOT NULL DEFAULT 'pending',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  published_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events(status, created_at);

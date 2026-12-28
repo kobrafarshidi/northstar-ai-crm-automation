@@ -1,0 +1,36 @@
+Northstar CRM MVP - تغییرات این نسخه
+
+فایل‌های اضافه‌شده:
+- backend/app/schema.py: ایجاد و ارتقای idempotent ساختار دیتابیس هنگام startup
+- db/migrations/001_crm_mvp.sql: نسخه SQL مهاجرت برای مرجع و اجرای دستی
+- frontend/app/api/backend/[...path]/route.ts: Proxy امن Next.js به FastAPI
+- frontend/app/api/leads/[id]/route.ts: Proxy مشاهده/ویرایش/بایگانی Lead
+- frontend/app/[section]/page.tsx: مسیریابی صفحات عملیاتی و Coming Soon
+- frontend/app/leads/[id]/page.tsx: صفحه جزئیات Lead
+- frontend/components/CRMWorkspace.tsx: مدیریت Leads، CRM، Tasks، Pipeline و Activities
+- frontend/components/LeadDetails.tsx: ویرایش Lead و ثبت تاریخچه فعالیت
+- docs/n8n-contract.md: قرارداد API و Outbox برای n8n
+- README-FA.md: راهنمای نصب فارسی
+
+فایل‌های جایگزین‌شده/تکمیل‌شده:
+- backend/app/main.py
+- docker-compose.yml
+- db/init.sql
+- .env.example
+- .gitignore
+- frontend/.env.local.example
+- frontend/app/api/dashboard/route.ts
+- frontend/app/api/leads/route.ts
+- frontend/app/api/leads/[id]/analysis/route.ts
+- frontend/app/globals.css (استایل قبلی حفظ شده و استایل ماژول‌های جدید به آن افزوده شده)
+- frontend/components/CRMLayout.tsx
+- frontend/components/Dashboard.tsx (فقط import آیکون Activity اصلاح شده)
+- frontend/i18n/translations.ts
+- README.md و docs/architecture.md
+
+فایل‌های محلی محرمانه و پوشه‌های وابستگی در بسته وجود ندارند:
+- .env
+- frontend/.env.local
+- node_modules
+- .next
+- .venv

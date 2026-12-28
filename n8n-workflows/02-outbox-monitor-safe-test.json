@@ -1,0 +1,106 @@
+{
+  "name": "Northstar CRM - 02 Outbox Monitor (Safe Test)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "schedule",
+      "name": "Every Minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$vars.NORTHSTAR_CRM_BASE_URL}}/api/integrations/outbox?limit=20",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "get-outbox",
+      "name": "Read Pending CRM Events",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Northstar CRM API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const incoming = $input.all();\nconst events = incoming.flatMap(item => Array.isArray(item.json) ? item.json : (Array.isArray(item.json.data) ? item.json.data : [item.json]));\nreturn events.filter(event => event && event.event_id).map(event => ({ json: { event_id: event.event_id, event_type: event.event_type, payload: event.payload, status: event.status || 'pending', instruction: 'Safe monitor only: event is not acknowledged. Add processing nodes before enabling acknowledgement.', observed_at: new Date().toISOString() } }));"
+      },
+      "id": "inspect",
+      "name": "Normalize and Inspect Events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Every Minute": {
+      "main": [
+        [
+          {
+            "node": "Read Pending CRM Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Pending CRM Events": {
+      "main": [
+        [
+          {
+            "node": "Normalize and Inspect Events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Events": {
+      "main": [
+        [
+          {
+            "node": "Inspect Event (No Acknowledge)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}

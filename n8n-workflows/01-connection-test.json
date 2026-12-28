@@ -1,0 +1,117 @@
+{
+  "name": "Northstar CRM - 01 Connection Test",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Run Connection Test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$vars.NORTHSTAR_CRM_BASE_URL}}/health",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "health-request",
+      "name": "Check CRM Health",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{$vars.NORTHSTAR_CRM_BASE_URL}}/api/integration/n8n-info",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "integration-info",
+      "name": "Check CRM Integration API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        300
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "",
+          "name": "Northstar CRM API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const health = $('Check CRM Health').first().json;\nconst integration = $input.first().json;\nreturn [{ json: { connection: 'success', crm_health: health, integration_contract: integration, checked_at: new Date().toISOString() } }];"
+      },
+      "id": "result",
+      "name": "Connection Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Run Connection Test": {
+      "main": [
+        [
+          {
+            "node": "Check CRM Health",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check CRM Health": {
+      "main": [
+        [
+          {
+            "node": "Check CRM Integration API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check CRM Integration API": {
+      "main": [
+        [
+          {
+            "node": "Connection Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1"
+}
