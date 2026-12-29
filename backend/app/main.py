@@ -22,7 +22,17 @@ from .schema import ensure_schema
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://aicrm:change_this_local_password@localhost:5432/aicrm")
 API_KEY = os.getenv("API_KEY", "")
 N8N_SHARED_SECRET = os.getenv("N8N_SHARED_SECRET", "")
-engine = create_engine(DATABASE_URL, pool_pre_ping=True, future=True)
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    future=True,
+    pool_size=1,
+    max_overflow=0,
+    connect_args={
+        "prepare_threshold": None,
+        "sslmode": "require",
+    },
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 
 @asynccontextmanager
