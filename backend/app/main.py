@@ -369,12 +369,44 @@ def update_lead(lead_id: int, data: LeadUpdate, db: Session = Depends(get_db)):
 
 @app.delete("/api/leads/{lead_id}", dependencies=[Depends(require_key)])
 def delete_lead(lead_id: int, db: Session = Depends(get_db)):
+    # Soft-delete the lead and its active follow-up tasks in one transaction.
+    # Keep activities and audit history for traceability.
     get_active_lead(db, lead_id)
-    db.execute(text("UPDATE leads SET deleted_at=NOW(), updated_at=NOW() WHERE id=:id"), {"id": lead_id})
-    record_audit(db, "lead", lead_id, "soft_deleted")
+
+    db.execute(
+        text("""UPDATE tasks
+            SET deleted_at=NOW(), updated_at=NOW()
+            WHERE lead_id=:id AND deleted_at IS NULL"""),
+        {"id": lead_id},
+    )
+
+    # Supersede stale create/update events for this lead. Otherwise n8n may
+    # fetch a lead that has already been deleted and stop before newer events.
+    db.execute(
+        text("""UPDATE outbox_events
+            SET status='superseded'
+            WHERE status='pending'
+              AND event_type IN (
+                  'lead.created', 'lead.updated',
+                  'lead.qualified', 'lead.high_priority'
+              )
+              AND payload->>'lead_id' = :lead_id"""),
+        {"lead_id": str(lead_id)},
+    )
+
+    db.execute(
+        text("UPDATE leads SET deleted_at=NOW(), updated_at=NOW() WHERE id=:id"),
+        {"id": lead_id},
+    )
+    record_audit(db, "lead", lead_id, "soft_deleted", {"related_tasks_soft_deleted": True})
     enqueue_event(db, "lead.deleted", {"lead_id": lead_id})
     db.commit()
-    return {"deleted": True, "lead_id": lead_id, "soft_delete": True}
+    return {
+        "deleted": True,
+        "lead_id": lead_id,
+        "related_tasks_deleted": True,
+        "soft_delete": True,
+    }
 
 
 @app.post("/api/leads/{lead_id}/analysis", dependencies=[Depends(require_key)])
@@ -588,8 +620,24 @@ def receive_event(event: EventIn, x_webhook_secret: Optional[str] = Header(defau
 
 @app.get("/api/integrations/outbox", dependencies=[Depends(require_key)])
 def get_outbox(limit: int = Query(default=50, ge=1, le=200), db: Session = Depends(get_db)):
+    # Repair legacy pending events for leads that were deleted before this
+    # safeguard was deployed. They must not block processing of newer leads.
+    db.execute(text("""UPDATE outbox_events AS e
+        SET status='superseded'
+        WHERE e.status='pending'
+          AND e.event_type IN (
+              'lead.created', 'lead.updated',
+              'lead.qualified', 'lead.high_priority'
+          )
+          AND EXISTS (
+              SELECT 1 FROM leads AS l
+              WHERE l.id = (e.payload->>'lead_id')::BIGINT
+                AND l.deleted_at IS NOT NULL
+          )"""))
     rows = db.execute(text("""SELECT id,event_id,event_type,payload,status,attempts,created_at
-        FROM outbox_events WHERE status='pending' ORDER BY created_at LIMIT :limit"""), {"limit": limit}).mappings().all()
+        FROM outbox_events WHERE status='pending' ORDER BY created_at LIMIT :limit"""),
+        {"limit": limit}).mappings().all()
+    db.commit()
     return [dict(r) for r in rows]
 
 
