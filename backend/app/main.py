@@ -105,7 +105,7 @@ class LeadUpdate(BaseModel):
     priority: Optional[Literal["unscored", "low", "medium", "high"]] = None
     assigned_to: Optional[str] = Field(default=None, max_length=160)
     customer_need: Optional[str] = None
-    budget: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    budget: Optional[Decimal] = Field(default=None, ge=0)
     purchase_timeline: Optional[str] = Field(default=None, max_length=120)
     lead_score: Optional[int] = Field(default=None, ge=0, le=100)
     ai_summary: Optional[str] = None
@@ -116,7 +116,7 @@ class LeadAnalysis(BaseModel):
     lead_score: int = Field(ge=0, le=100)
     priority: Literal["low", "medium", "high"]
     customer_need: Optional[str] = None
-    budget: Optional[Decimal] = Field(default=None, ge=0, max_digits=12, decimal_places=2)
+    budget: Optional[Decimal] = Field(default=None, ge=0)
     purchase_timeline: Optional[str] = Field(default=None, max_length=120)
     ai_summary: Optional[str] = None
     recommended_action: Optional[str] = None

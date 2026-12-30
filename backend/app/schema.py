@@ -1,8 +1,4 @@
-"""Idempotent schema bootstrap/migrations for the local CRM MVP.
-
-This keeps an existing PostgreSQL Docker volume compatible. For production,
-replace this bootstrap with versioned Alembic migrations.
-"""
+"""Idempotent schema bootstrap/migrations for Northstar CRM."""
 from sqlalchemy import text
 
 SCHEMA_STATEMENTS = [
@@ -11,7 +7,7 @@ SCHEMA_STATEMENTS = [
         full_name VARCHAR(160) NOT NULL,
         email VARCHAR(255), phone VARCHAR(50), company VARCHAR(180),
         source VARCHAR(40) NOT NULL DEFAULT 'manual', message TEXT,
-        customer_need TEXT, budget NUMERIC(12,2), purchase_timeline VARCHAR(120),
+        customer_need TEXT, budget NUMERIC, purchase_timeline VARCHAR(120),
         status VARCHAR(40) NOT NULL DEFAULT 'new', priority VARCHAR(20) NOT NULL DEFAULT 'unscored',
         lead_score INTEGER CHECK (lead_score BETWEEN 0 AND 100), ai_summary TEXT,
         recommended_action TEXT, assigned_to VARCHAR(160),
@@ -33,6 +29,7 @@ SCHEMA_STATEMENTS = [
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_event_id VARCHAR(120)",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
+    "ALTER TABLE leads ALTER COLUMN budget TYPE NUMERIC USING budget::NUMERIC",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_source_event_id ON leads(source_event_id) WHERE source_event_id IS NOT NULL",
     "CREATE INDEX IF NOT EXISTS idx_leads_created_at ON leads(created_at DESC)",
     "CREATE INDEX IF NOT EXISTS idx_leads_status ON leads(status)",
@@ -73,7 +70,6 @@ SCHEMA_STATEMENTS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events(status, created_at)"
 ]
-
 
 def ensure_schema(connection) -> None:
     for statement in SCHEMA_STATEMENTS:
