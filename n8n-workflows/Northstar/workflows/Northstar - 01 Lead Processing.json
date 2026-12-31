@@ -1,0 +1,568 @@
+{
+  "name": "Northstar - 01 Lead Processing",
+  "nodes": [
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "cond-created",
+              "leftValue": "={{$json.event_type}}",
+              "rightValue": "lead.created",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-updated",
+              "leftValue": "={{$json.event_type}}",
+              "rightValue": "lead.updated",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-deleted",
+              "leftValue": "={{$json.event_type}}",
+              "rightValue": "lead.deleted",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "1e109a8e-7d90-4e71-b145-bfef1e2e3840",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "lead.qualified",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "b2490e6e-3410-4da0-8d6c-dc7e8552ac2b",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "lead.high_priority",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "id": "3af7b7e7-5e26-4875-a0cd-a44479666cbf",
+      "name": "Is Supported Lead Event?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1280,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "id": "66bad143-07c1-4a24-bc44-7e226bce812f",
+      "name": "Schedule Trigger - Every 5 Minutes1",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        976,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://northstar-ai-crm-automation-3vfh.vercel.app/api/integrations/outbox?limit=50",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "c1d0a190-06ed-4b25-8aa1-b0d73e3b4ae6",
+      "name": "Get Pending Outbox1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1120,
+        256
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all();\nreturn rows.map(({json}) => ({json: {event_id: json.event_id, event_type: json.event_type, lead_id: json.payload?.lead_id ?? json.lead_id, status: json.status}})).filter(x => x.json.event_id && x.json.lead_id);"
+      },
+      "id": "45c18cf9-76be-4425-9a38-b089f5484f3f",
+      "name": "Normalize Event1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1424,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{'https://northstar-ai-crm-automation-3vfh.vercel.app/api/leads/' + $json.lead_id}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "6e6253b6-39cb-4fd5-87ea-8f5345313722",
+      "name": "Get Full Lead1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1728,
+        400
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://openrouter.ai/api/v1/chat/completions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{\n  {\n    model: \"openai/gpt-4o-mini\",\n    response_format: {\n      type: \"json_object\"\n    },\n    messages: [\n      {\n        role: \"system\",\n        content: \"You are a careful CRM lead analyst. Return only JSON with lead_score (integer 0-100), priority (low|medium|high), customer_need (string or null), budget (number or null), purchase_timeline (string or null), ai_summary (string), recommended_action (string). Never invent missing facts.\"\n      },\n      {\n        role: \"user\",\n        content: JSON.stringify($json)\n      }\n    ]\n  }\n}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "7070c985-a8e4-4f1d-836e-f59811836564",
+      "name": "OpenAI - Analyze Lead1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        384
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "T3IlIRSwu3cxygOa",
+          "name": "Northstar OpenRouter"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const raw = $input.first().json.choices?.[0]?.message?.content;\nif (!raw) throw new Error('OpenAI response content is missing');\nlet a; try { a = JSON.parse(raw); } catch { throw new Error('OpenAI returned invalid JSON'); }\nconst event = $('Normalize Event1').item.json;\nif (!Number.isInteger(a.lead_score) || a.lead_score < 0 || a.lead_score > 100) throw new Error('Invalid lead_score');\nif (!['low','medium','high'].includes(a.priority)) throw new Error('Invalid priority');\nreturn [{json:{event_id:event.event_id,lead_id:event.lead_id,analysis:{lead_score:a.lead_score,priority:a.priority,customer_need:a.customer_need ?? null,budget:a.budget ?? null,purchase_timeline:a.purchase_timeline ?? null,ai_summary:String(a.ai_summary ?? ''),recommended_action:String(a.recommended_action ?? '')}}}];"
+      },
+      "id": "73f7f45c-99cd-4f66-8518-415a724e66c4",
+      "name": "Validate AI Result1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{'https://northstar-ai-crm-automation-3vfh.vercel.app/api/leads/' + $json.lead_id + '/analysis'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{$json.analysis}}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "f8f154c5-a9bc-44b5-aa88-c2662f2bfaaf",
+      "name": "Save AI Analysis to CRM1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2480,
+        384
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'https://northstar-ai-crm-automation-3vfh.vercel.app/api/integrations/outbox/' + $('Normalize Event1').item.json.event_id + '/ack' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "be79cde5-601f-450d-bbf0-f8204d8afe00",
+      "name": "Acknowledge Event - Only After Save1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2320,
+        704
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://setareasemani.app.n8n.cloud/webhook/northstar-human-review-request",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"lead_id\": {{ $('Validate AI Result1').first().json.lead_id }},\n  \"event_id\": \"{{ $('Validate AI Result1').first().json.event_id }}\",\n  \"requested_action\": \"{{ $('Validate AI Result1').first().json.analysis.recommended_action }}\",\n  \"priority\": \"{{ $('Validate AI Result1').first().json.analysis.priority }}\",\n  \"ai_summary\": \"{{ $('Validate AI Result1').first().json.analysis.ai_summary }}\",\n  \"approval_reason\": \"Lead requires human review\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2944,
+        368
+      ],
+      "id": "869f47bf-7ae6-433f-ac5f-39e3a7dffb1b",
+      "name": "Create Human Review Request1",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "X4e4ye03568oIaSI",
+          "name": "Northstar Internal Webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "08158b3b-dd74-4cf7-bee0-b02580489937",
+              "leftValue": "={{ $('Validate AI Result1').first().json.analysis.priority }}",
+              "rightValue": "high",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "e1d75583-c66c-443a-ab83-d9032e4e9082",
+              "leftValue": "={{ $('Validate AI Result1').first().json.analysis.lead_score }}",
+              "rightValue": 80,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        2704,
+        384
+      ],
+      "id": "d2f8bb7e-98c0-464c-98b6-030ecd925ef4",
+      "name": "Needs Human Review?1"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "4515f5d9-31c3-438d-afbb-662b9ff06524",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "=lead.deleted",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "5ad626ef-2424-4fa8-9d1d-b435a05942d3",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "lead.qualified",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            },
+            {
+              "id": "60abd05a-a054-47cd-97dc-72d0221d73f5",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "lead.high_priority",
+              "operator": {
+                "type": "string",
+                "operation": "equals",
+                "name": "filter.operator.equals"
+              }
+            }
+          ],
+          "combinator": "or"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1584,
+        288
+      ],
+      "id": "8c437f9c-b903-4051-ba33-f562881c1a16",
+      "name": "Is Lead Terminal Event?"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Is Supported Lead Event?": {
+      "main": [
+        [
+          {
+            "node": "Normalize Event1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Schedule Trigger - Every 5 Minutes1": {
+      "main": [
+        [
+          {
+            "node": "Get Pending Outbox1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Event1": {
+      "main": [
+        [
+          {
+            "node": "Is Lead Terminal Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Full Lead1": {
+      "main": [
+        [
+          {
+            "node": "OpenAI - Analyze Lead1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "OpenAI - Analyze Lead1": {
+      "main": [
+        [
+          {
+            "node": "Validate AI Result1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate AI Result1": {
+      "main": [
+        [
+          {
+            "node": "Save AI Analysis to CRM1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save AI Analysis to CRM1": {
+      "main": [
+        [
+          {
+            "node": "Needs Human Review?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Human Review Request1": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Event - Only After Save1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Human Review?1": {
+      "main": [
+        [
+          {
+            "node": "Create Human Review Request1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Acknowledge Event - Only After Save1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending Outbox1": {
+      "main": [
+        [
+          {
+            "node": "Is Supported Lead Event?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Lead Terminal Event?": {
+      "main": [
+        [
+          {
+            "node": "Acknowledge Event - Only After Save1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Full Lead1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "R4EhOTkAXOYPl9dE",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "7d0faab4-1a23-40ec-809b-f94633b57feb",
+  "meta": {
+    "instanceId": "3f7589d843c1fba39f9149871f746337b15b61f8d4a5554cc574b53d289d719c"
+  },
+  "nodeGroups": [],
+  "id": "uhVr4EaIhSYYodW2",
+  "tags": []
+}

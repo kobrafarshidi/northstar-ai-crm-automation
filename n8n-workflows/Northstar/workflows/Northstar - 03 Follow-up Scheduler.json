@@ -1,0 +1,247 @@
+{
+  "name": "Northstar - 03 Follow-up Scheduler",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "id": "5c334d84-ba5b-4cec-b266-08d86aac4bcc",
+      "name": "Schedule - Daily Follow-up",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://northstar-ai-crm-automation-3vfh.vercel.app/api/tasks",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          },
+          "timeout": 30000
+        }
+      },
+      "id": "ac264415-c841-488c-9be0-3bf8da990408",
+      "name": "Get CRM Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        256,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $input.all();\nconst rows = input.flatMap(item => {\n  const value = item.json;\n  if (Array.isArray(value)) return value;\n  if (Array.isArray(value?.data)) return value.data;\n  if (Array.isArray(value?.items)) return value.items;\n  if (Array.isArray(value?.tasks)) return value.tasks;\n  return value && typeof value === 'object' ? [value] : [];\n});\nconst now = Date.now();\nconst due = rows.filter(task => {\n  const status = String(task.status ?? '').toLowerCase();\n  const dueValue = task.due_at ?? task.due_date ?? task.deadline ?? null;\n  return !['completed', 'cancelled', 'deleted'].includes(status)\n    && dueValue\n    && Number.isFinite(Date.parse(dueValue))\n    && Date.parse(dueValue) <= now;\n});\nreturn due.map(task => ({\n  json: {\n    task_id: task.id ?? task.task_id ?? null,\n    lead_id: task.lead_id ?? null,\n    title: task.title ?? task.name ?? 'Untitled task',\n    due_at: task.due_at ?? task.due_date ?? task.deadline,\n    status: task.status ?? 'unknown',\n    priority: task.priority ?? null\n  }\n}));"
+      },
+      "id": "32d89d4e-1f2a-4c81-ae68-ea45b61ea74e",
+      "name": "Filter Due Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        528,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tasks = $input.all().map(item => item.json);\nconst lines = tasks.map(t => `• ${t.title} | Task #${t.task_id ?? 'N/A'} | Lead #${t.lead_id ?? 'N/A'} | Due: ${t.due_at}`);\nconst alert = tasks.length\n  ? `Northstar CRM — Overdue follow-up tasks (${tasks.length})\\\\n\\\\n${lines.join('\\\\n')}\\\\n\\\\nPlease review these tasks in Northstar CRM.`\n  : 'No overdue tasks.';\nreturn [{json:{checked_at:new Date().toISOString(),due_task_count:tasks.length,due_tasks:tasks,alert_message:alert}}];"
+      },
+      "id": "84b4283f-e8ad-4e6e-9605-1f5b9a2680f2",
+      "name": "Prepare Due Task Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-due-tasks",
+              "leftValue": "={{$json.due_task_count}}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "334e35c5-28fe-4274-81bf-c61305878f38",
+      "name": "Any Overdue Tasks?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1040,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8399953208",
+        "text": "={{$json.alert_message}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "c5aaf409-1731-49ed-9857-5a953035ab00",
+      "name": "Telegram - Send Due Task Reminder",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1616,
+        -64
+      ],
+      "webhookId": "2962610b-5a08-467e-bc9f-7520e258b816",
+      "credentials": {
+        "telegramApi": {
+          "id": "PRNqdm3ZSzNvmE7k",
+          "name": "Northstar Telegram Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "sasemani129@gmail.com",
+        "subject": "Northstar CRM — Overdue task reminder",
+        "emailType": "text",
+        "message": "{{$('Prepare Due Task Summary1').item.json.alert_message}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        1616,
+        160
+      ],
+      "id": "4c0e8795-9d2f-472b-a201-0b8e324b9e9d",
+      "name": "Send a message",
+      "webhookId": "8dd7109d-de61-494c-95bb-884ff1817c39",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "2tbi0URznmmji8w3",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule - Daily Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Get CRM Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get CRM Tasks": {
+      "main": [
+        [
+          {
+            "node": "Filter Due Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Due Tasks": {
+      "main": [
+        [
+          {
+            "node": "Prepare Due Task Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Due Task Summary": {
+      "main": [
+        [
+          {
+            "node": "Any Overdue Tasks?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Any Overdue Tasks?": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Send Due Task Reminder",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Send Due Task Reminder": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "R4EhOTkAXOYPl9dE",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "a57577b1-33c2-40e3-a3f5-0350c118b27b",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3f7589d843c1fba39f9149871f746337b15b61f8d4a5554cc574b53d289d719c"
+  },
+  "nodeGroups": [],
+  "id": "znGcmCY0dxDNriS5",
+  "tags": []
+}

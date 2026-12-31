@@ -1,0 +1,130 @@
+{
+  "name": "Northstar - 05 Error Handling (Telegram + Email Alerts)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "48c97c0a-2ff6-4737-b721-02caff1fb8a0",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const event = $input.first().json;\nconst execution = event.execution ?? {};\nconst error = execution.error ?? event.error ?? {};\nconst details = {\n  workflow_name: event.workflow?.name ?? 'Unknown workflow',\n  workflow_id: event.workflow?.id ?? 'unknown',\n  execution_id: execution.id ?? 'unknown',\n  execution_url: execution.url ?? 'Not available',\n  last_node: execution.lastNodeExecuted ?? 'Unknown',\n  error_message: error.message ?? 'Unknown workflow error',\n  occurred_at: new Date().toISOString()\n};\nconst message = `⚠️ NORTHSTAR WORKFLOW ERROR\\nWorkflow: ${details.workflow_name}\\nLast node: ${details.last_node}\\nExecution: ${details.execution_id}\\nError: ${details.error_message}\\nTime: ${details.occurred_at}\\nDetails: ${details.execution_url}`;\nreturn [{json: {...details, alert_message: message}}];"
+      },
+      "id": "e0f9e8d2-6e52-4704-9251-b84ab62b6a71",
+      "name": "Format Error Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8399953208",
+        "text": "={{$json.alert_message}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "044d498a-bf83-429f-a69b-90adc295ed68",
+      "name": "Telegram - Send Error Alert",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        544,
+        32
+      ],
+      "webhookId": "48cc3559-0ef4-4762-9809-bc217ae1b143",
+      "credentials": {
+        "telegramApi": {
+          "id": "PRNqdm3ZSzNvmE7k",
+          "name": "Northstar Telegram Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "sendTo": "sasemani129@gmail.com",
+        "subject": "={{'Northstar workflow error: ' + $json.workflow_name}}",
+        "emailType": "text",
+        "message": "={{$json.alert_message}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        560,
+        240
+      ],
+      "id": "3c4841b2-78fa-4ad2-b75d-a7f48063db66",
+      "name": "Send a message",
+      "webhookId": "be70f864-bbd1-4b01-a9c7-9d6d5aa465ad",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "2tbi0URznmmji8w3",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Details": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Send Error Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Send Error Alert": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "R4EhOTkAXOYPl9dE",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "fddcf187-90c0-49b8-9f37-e88fb3d7777a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3f7589d843c1fba39f9149871f746337b15b61f8d4a5554cc574b53d289d719c"
+  },
+  "nodeGroups": [],
+  "id": "R4EhOTkAXOYPl9dE",
+  "tags": []
+}

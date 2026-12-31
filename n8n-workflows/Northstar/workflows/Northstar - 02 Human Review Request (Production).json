@@ -1,0 +1,463 @@
+{
+  "name": "Northstar - 02 Human Review Request (Production)",
+  "nodes": [
+    {
+      "parameters": {
+        "jsCode": "const r = $('Validate Human Review Request1').item.json;\nconst task = $('Create Human Review Task in CRM1').item.json;\nconst text = [\n  'Northstar CRM — Human review required',\n  `Lead ID: ${r.lead_id}`,\n  `Task ID: ${task.id ?? 'created'}`,\n  `Priority: ${r.priority ?? 'not set'}`,\n  `Requested action: ${r.requested_action}`,\n  `Reason: ${r.approval_reason ?? 'Manual review requested'}`,\n  `AI summary: ${r.ai_summary ?? 'Not provided'}`,\n  'Please open Northstar CRM and review this lead.',\n  'No customer message has been sent.'\n].join('\\\\n');\nreturn [{json:{...r, task_id:task.id ?? null, staff_alert_message:text}}];"
+      },
+      "id": "36939086-ffb2-4a2d-be5d-ea9bdd2c1d4c",
+      "name": "Prepare Staff Review Alert",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2048,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "8399953208",
+        "text": "={{$json.staff_alert_message}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "946aba69-0ad4-44c6-9993-e81f11b72ab5",
+      "name": "Telegram - Notify Reviewer",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2304,
+        960
+      ],
+      "webhookId": "6c915811-e2a0-44c9-a73b-262fd3b5a977",
+      "credentials": {
+        "telegramApi": {
+          "id": "PRNqdm3ZSzNvmE7k",
+          "name": "Northstar Telegram Bot"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "northstar-human-review-request",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "26c46c00-91f1-4c62-aebe-099ca4bec716",
+      "name": "Webhook - Human Review Request1",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        384,
+        656
+      ],
+      "notesInFlow": true,
+      "webhookId": "ebf4a8eb-13b8-442c-ae0a-974b2763055a",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "X4e4ye03568oIaSI",
+          "name": "Northstar Internal Webhook"
+        }
+      },
+      "notes": "درخواست بررسی انسانی را از Workflow 01 دریافت می‌کند. پس از Import، Header Auth credential با نام Northstar Internal Webhook را انتخاب کن. Production URL فقط پس از Publish فعال می‌شود."
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "crm-base",
+              "name": "crm_base_url",
+              "value": "https://northstar-ai-crm-automation-3vfh.vercel.app",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "591348b6-0b4f-44b5-b393-51bb9f0f3a92",
+      "name": "Northstar CRM Configuration1",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        608,
+        656
+      ],
+      "notesInFlow": true,
+      "notes": "همان آدرس پایدار Backend را که در Workflow 01 وارد کردی اینجا نیز وارد کن؛ بدون اسلش انتهایی."
+    },
+    {
+      "parameters": {
+        "jsCode": "const envelope = $input.first().json;\nconst raw = envelope.body ?? envelope;\nconst crmBase = String(envelope.crm_base_url ?? '').replace(/\\/$/, '');\nif (!crmBase.startsWith('https://')) throw new Error('A stable HTTPS CRM base URL is required');\nconst leadId = Number(raw.lead_id);\nconst eventId = String(raw.event_id ?? '').trim();\nconst action = String(raw.requested_action ?? '').trim();\nif (!Number.isInteger(leadId) || leadId <= 0) throw new Error('Valid lead_id is required');\nif (!eventId) throw new Error('event_id is required');\nif (!action) throw new Error('requested_action is required');\nconst priority = ['low','medium','high'].includes(raw.priority) ? raw.priority : 'medium';\nreturn [{json:{lead_id:leadId,event_id:eventId,requested_action:action,priority,ai_summary:String(raw.ai_summary ?? ''),approval_reason:raw.approval_reason ?? null,marker:`[northstar-review-event:${eventId}]`,crm_base_url:crmBase}}];"
+      },
+      "id": "1f4f8689-0136-4292-afb7-27f6ac2b29cb",
+      "name": "Validate Human Review Request1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        784,
+        656
+      ],
+      "notesInFlow": true,
+      "notes": "اطلاعات ورودی را اعتبارسنجی می‌کند و شناسه یکتای رویداد را می‌سازد تا از ایجاد Task تکراری جلوگیری شود."
+    },
+    {
+      "parameters": {
+        "url": "={{$('Validate Human Review Request1').item.json.crm_base_url + '/api/tasks?lead_id=' + $('Validate Human Review Request1').item.json.lead_id}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "e8d00a51-63b3-4fb6-9250-4eaa0f2a2949",
+      "name": "Get Existing Tasks for Lead1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1056,
+        656
+      ],
+      "notesInFlow": true,
+      "alwaysOutputData": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      },
+      "notes": "Taskهای همان Lead را می‌گیرد تا اگر این رویداد قبلاً Task بررسی ساخته، دوباره ساخته نشود. Credential مربوط به CRM را انتخاب کن."
+    },
+    {
+      "parameters": {
+        "jsCode": "const request = $('Validate Human Review Request1').item.json;\nconst rows = $input.all().map(x => x.json).filter(x => x && x.id);\nconst existing = rows.find(t => String(t.description ?? '').includes(request.marker));\nreturn [{json:{...request,already_exists:Boolean(existing),existing_task_id:existing?.id ?? null}}];"
+      },
+      "id": "56da5f7e-945b-4093-969f-6d1eb2a471b6",
+      "name": "Find Existing Review Task1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1296,
+        656
+      ],
+      "notesInFlow": true,
+      "notes": "در فهرست Taskهای همان Lead دنبال شناسه رویداد می‌گردد. اگر Task قبلاً ساخته شده باشد، از ساخت تکراری جلوگیری می‌کند."
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "exists",
+              "leftValue": "={{String($json.already_exists)}}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "3c5f06d9-4857-4f6d-a9ac-d1523eee0725",
+      "name": "Review Task Already Exists?1",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1536,
+        656
+      ],
+      "notesInFlow": true,
+      "notes": "اگر Task با همین event_id وجود داشته باشد، همان Task را برمی‌گرداند؛ در غیر این صورت یک Task جدید در CRM می‌سازد."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$('Validate Human Review Request1').item.json.crm_base_url + '/api/tasks'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  title: 'Human review required - Lead #' + $('Validate Human Review Request1').item.json.lead_id,\n  description: $('Validate Human Review Request1').item.json.marker + '\\nAction: ' + $('Validate Human Review Request1').item.json.requested_action + '\\nReason: ' + String($('Validate Human Review Request1').item.json.approval_reason ?? 'Manual review requested') + '\\nAI summary: ' + $('Validate Human Review Request1').item.json.ai_summary + '\\nPlease review this lead in Northstar CRM. No customer message was sent.',\n  lead_id: $('Validate Human Review Request1').item.json.lead_id,\n  priority: $('Validate Human Review Request1').item.json.priority,\n  status: 'pending',\n  due_at: $now.plus({ hours: 1 }).toISO()\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "65cc846a-6141-4f1d-a572-87803c1e5386",
+      "name": "Create Human Review Task in CRM1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1760,
+        896
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      },
+      "notes": "در CRM یک Task پایدار برای کارشناس فروش می‌سازد. Task در بخش Tasks سایت Northstar CRM دیده می‌شود. این مرحله فقط درخواست بررسی می‌سازد و خودش تصمیم Approve/Reject نمی‌گیرد."
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{$('Validate Human Review Request1').item.json.crm_base_url + '/api/leads/' + $('Validate Human Review Request1').item.json.lead_id + '/activities'}}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  activity_type: 'note',\n  description: 'Human review task #' + $('Create Human Review Task in CRM1').item.json.id + ' created by n8n. Event: ' + $('Validate Human Review Request1').item.json.event_id + '. Requested action: ' + $('Validate Human Review Request1').item.json.requested_action\n} }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "525e97a2-cb6a-4604-8d09-52fd174e7183",
+      "name": "Log Human Review Activity in CRM1",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1824,
+        1120
+      ],
+      "notesInFlow": true,
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "70QfdTxdYyoPbNRj",
+          "name": "Northstar CRM API"
+        }
+      },
+      "notes": "در Timeline همان Lead یک Activity ثبت می‌کند تا تیم فروش بداند چرا Task بررسی انسانی ایجاد شده است."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { accepted: true, already_exists: true, approval_status: 'pending', lead_id: $('Validate Human Review Request1').item.json.lead_id, event_id: $('Validate Human Review Request1').item.json.event_id, task_id: $('Find Existing Review Task1').item.json.existing_task_id } }}",
+        "options": {}
+      },
+      "id": "2f8edd74-e874-432a-b0dd-0bab5ef8d4a8",
+      "name": "Respond - Existing Review Task1",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1856,
+        640
+      ],
+      "notesInFlow": true,
+      "notes": "اگر Task قبلاً ساخته شده باشد، همان شناسه را پاسخ می‌دهد تا Workflow اول بتواند بدون ایجاد Task تکراری ادامه دهد."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { accepted: true, already_exists: false, approval_status: 'pending', lead_id: $('Validate Human Review Request1').item.json.lead_id, event_id: $('Validate Human Review Request1').item.json.event_id, task_id: $('Create Human Review Task in CRM1').item.json.id, message: 'Human review task created. Internal staff notification attempted. No customer message was sent.' } }}",
+        "options": {}
+      },
+      "id": "fa6cb1fb-3136-470e-b6df-06b5e32c38ad",
+      "name": "Respond - Review Task Created1",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2128,
+        1200
+      ],
+      "notesInFlow": true,
+      "notes": "تأیید می‌کند که Task بررسی انسانی و Activity در CRM ثبت شده‌اند. این پاسخ باعث می‌شود Workflow اول بتواند Outbox event را acknowledge کند."
+    },
+    {
+      "parameters": {
+        "sendTo": "sasemani129@gmail.com",
+        "subject": "{{'Northstar: Human review required for Lead #' + $('Validate Human Review Request').item.json.lead_id}}",
+        "emailType": "text",
+        "message": "{{$('Prepare Staff Review Alert1').item.json.staff_alert_message}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        2288,
+        720
+      ],
+      "id": "2d096edd-70fd-4422-b66f-81048b59553c",
+      "name": "Send a message",
+      "webhookId": "f2d8f5d0-59fe-46dc-8ecc-b18539563d15",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "2tbi0URznmmji8w3",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Prepare Staff Review Alert": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Notify Reviewer",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Notify Reviewer": {
+      "main": [
+        []
+      ]
+    },
+    "Webhook - Human Review Request1": {
+      "main": [
+        [
+          {
+            "node": "Northstar CRM Configuration1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Northstar CRM Configuration1": {
+      "main": [
+        [
+          {
+            "node": "Validate Human Review Request1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Human Review Request1": {
+      "main": [
+        [
+          {
+            "node": "Get Existing Tasks for Lead1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Existing Tasks for Lead1": {
+      "main": [
+        [
+          {
+            "node": "Find Existing Review Task1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Existing Review Task1": {
+      "main": [
+        [
+          {
+            "node": "Review Task Already Exists?1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Review Task Already Exists?1": {
+      "main": [
+        [
+          {
+            "node": "Respond - Existing Review Task1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Human Review Task in CRM1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Human Review Task in CRM1": {
+      "main": [
+        [
+          {
+            "node": "Log Human Review Activity in CRM1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Log Human Review Activity in CRM1": {
+      "main": [
+        [
+          {
+            "node": "Prepare Staff Review Alert",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Respond - Review Task Created1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send a message": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "R4EhOTkAXOYPl9dE",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "7f740bf5-4e56-404d-9999-f124db5328eb",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3f7589d843c1fba39f9149871f746337b15b61f8d4a5554cc574b53d289d719c"
+  },
+  "nodeGroups": [],
+  "id": "OALUUqCzSfGWzPPy",
+  "tags": []
+}

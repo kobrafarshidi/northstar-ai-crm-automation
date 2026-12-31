@@ -5,6 +5,9 @@ import json
 import os
 import re
 import uuid
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -22,6 +25,7 @@ from .schema import ensure_schema
 DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://aicrm:change_this_local_password@localhost:5432/aicrm")
 API_KEY = os.getenv("API_KEY", "")
 N8N_SHARED_SECRET = os.getenv("N8N_SHARED_SECRET", "")
+N8N_NOTIFICATION_WEBHOOK_URL = os.getenv("N8N_NOTIFICATION_WEBHOOK_URL", "").strip()
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
@@ -54,7 +58,7 @@ app.add_middleware(
     allow_origins=[x.strip() for x in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if x.strip()],
     allow_credentials=False,
     allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "X-API-Key", "X-Webhook-Secret", "Idempotency-Key"],
+    allow_headers=["Content-Type", "X-API-Key", "X-Webhook-Secret", "X-Northstar-Webhook-Secret", "Idempotency-Key"],
 )
 
 LEAD_STATUSES = ("new", "contacted", "qualified", "proposal", "negotiation", "won", "lost")
@@ -181,6 +185,16 @@ class TaskUpdate(BaseModel):
     priority: Optional[Literal["low", "medium", "high"]] = None
     status: Optional[Literal["pending", "in_progress", "completed", "cancelled"]] = None
     assigned_to: Optional[str] = Field(default=None, max_length=160)
+
+
+class TaskDecisionRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    reviewed_by: str = Field(min_length=2, max_length=160)
+    decision_note: Optional[str] = Field(default=None, max_length=4000)
+    # Required only for an approval that should send a customer message.
+    channel: Optional[Literal["telegram", "email"]] = None
+    recipient: Optional[str] = Field(default=None, max_length=255)
+    message: Optional[str] = Field(default=None, min_length=1, max_length=10000)
 
 
 class EventIn(BaseModel):
@@ -518,6 +532,42 @@ def delete_contact(contact_id: int, db: Session = Depends(get_db)):
     return {"deleted": True, "contact_id": contact_id, "soft_delete": True}
 
 
+def _post_approved_notification(payload: dict[str, Any]) -> dict[str, Any]:
+    """Send an explicitly approved customer notification to n8n Workflow 04."""
+    webhook_url = N8N_NOTIFICATION_WEBHOOK_URL
+    if not webhook_url or not N8N_SHARED_SECRET:
+        raise RuntimeError("N8N_NOTIFICATION_WEBHOOK_URL and N8N_SHARED_SECRET must be configured")
+
+    parsed = urlsplit(webhook_url)
+    if parsed.scheme != "https" or "/webhook-test/" in parsed.path or "/webhook/" not in parsed.path:
+        raise RuntimeError("N8N_NOTIFICATION_WEBHOOK_URL must be the HTTPS Production URL (/webhook/...), not a Test URL")
+
+    request = urllib.request.Request(
+        webhook_url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "X-Northstar-Webhook-Secret": N8N_SHARED_SECRET,
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=35) as response:
+            raw = response.read().decode("utf-8", errors="replace")
+            result = json.loads(raw) if raw else {}
+            if response.status < 200 or response.status >= 300:
+                raise RuntimeError(f"Workflow 04 returned HTTP {response.status}")
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode("utf-8", errors="replace")[:1000]
+        raise RuntimeError(f"Workflow 04 returned HTTP {exc.code}: {detail}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not confirm Workflow 04 delivery: {exc}") from exc
+
+    if result.get("sent") is not True:
+        raise RuntimeError(f"Workflow 04 did not confirm delivery: {json.dumps(result, ensure_ascii=False)[:1000]}")
+    return result
+
+
 # --------------------------- Tasks and follow-ups ---------------------------
 @app.get("/api/tasks", dependencies=[Depends(require_key)])
 def list_tasks(task_status: Optional[str] = Query(default=None, alias="status"), lead_id: Optional[int] = None, db: Session = Depends(get_db)):
@@ -557,6 +607,151 @@ def update_task(task_id: int, data: TaskUpdate, db: Session = Depends(get_db)):
         enqueue_event(db, "task.updated", {"task_id": task_id, "fields": sorted(values)})
     db.commit()
     return dict(db.execute(text("SELECT * FROM tasks WHERE id=:id"), {"id": task_id}).mappings().one())
+
+
+@app.post("/api/tasks/{task_id}/decision", dependencies=[Depends(require_key)])
+def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(get_db)):
+    """Record an explicit human decision; only approval can call Workflow 04."""
+    task = db.execute(text("""SELECT t.*, l.full_name AS lead_name, l.email AS lead_email,
+            l.deleted_at AS lead_deleted_at
+        FROM tasks t LEFT JOIN leads l ON l.id=t.lead_id
+        WHERE t.id=:id AND t.deleted_at IS NULL
+        FOR UPDATE OF t"""), {"id": task_id}).mappings().first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task["status"] != "pending":
+        raise HTTPException(status_code=409, detail="Only pending review tasks can receive a decision")
+    if task["review_decision"] != "pending":
+        raise HTTPException(status_code=409, detail="A decision has already been recorded for this task")
+    if not task["lead_id"] or task["lead_deleted_at"] is not None:
+        raise HTTPException(status_code=409, detail="The related lead is missing or deleted; this task cannot be approved")
+
+    decision = data.decision
+    channel = None
+    recipient = None
+    message = None
+    review_event_id = str(uuid.uuid4())
+
+    if decision == "approved":
+        if not data.channel:
+            raise HTTPException(status_code=422, detail="channel is required for approval")
+        if not data.message or not data.message.strip():
+            raise HTTPException(status_code=422, detail="A customer message is required for approval")
+        if data.channel == "email":
+            lead_email = (task["lead_email"] or "").strip().lower()
+            recipient = (data.recipient or lead_email).strip().lower()
+            if not lead_email or recipient != lead_email:
+                raise HTTPException(status_code=422, detail="For email delivery, recipient must match the lead's saved email address")
+        else:
+            recipient = (data.recipient or "").strip()
+            if not re.fullmatch(r"-?\d+", recipient):
+                raise HTTPException(status_code=422, detail="For Telegram delivery, recipient must be a numeric chat ID")
+        channel = data.channel
+        message = data.message.strip()
+        if not N8N_NOTIFICATION_WEBHOOK_URL or not N8N_SHARED_SECRET:
+            raise HTTPException(status_code=503, detail="Workflow 04 URL or shared webhook secret is not configured on the backend")
+        parsed = urlsplit(N8N_NOTIFICATION_WEBHOOK_URL)
+        if parsed.scheme != "https" or "/webhook-test/" in parsed.path or "/webhook/" not in parsed.path:
+            raise HTTPException(status_code=503, detail="Configure the HTTPS Production URL of Workflow 04 (/webhook/northstar-notification)")
+
+    # Persist the decision before calling n8n. This prevents a second click from
+    # triggering a duplicate message. If the HTTP result is uncertain, delivery
+    # is marked as unknown and must be checked in n8n Executions before retrying.
+    db.execute(text("""UPDATE tasks SET
+            review_decision=:decision,
+            reviewed_at=NOW(),
+            reviewed_by=:reviewed_by,
+            decision_note=:decision_note,
+            review_channel=:channel,
+            review_recipient=:recipient,
+            review_message=:message,
+            review_event_id=:review_event_id,
+            delivery_status=:delivery_status,
+            status='completed',
+            updated_at=NOW()
+        WHERE id=:id"""), {
+        "decision": decision,
+        "reviewed_by": data.reviewed_by.strip(),
+        "decision_note": data.decision_note,
+        "channel": channel,
+        "recipient": recipient,
+        "message": message,
+        "review_event_id": review_event_id,
+        "delivery_status": "dispatching" if decision == "approved" else "not_requested",
+        "id": task_id,
+    })
+
+    activity_description = (
+        f"Human review {decision} by {data.reviewed_by.strip()}."
+        + (f" Channel: {channel}; recipient: {recipient}." if decision == "approved" else " No customer message was sent.")
+        + (f" Note: {data.decision_note.strip()}" if data.decision_note and data.decision_note.strip() else "")
+    )
+    db.execute(text("""INSERT INTO activities(lead_id,activity_type,description)
+        VALUES(:lead_id,'note',:description)"""), {
+        "lead_id": task["lead_id"], "description": activity_description[:10000],
+    })
+    record_audit(db, "task", task_id, f"review_{decision}", {
+        "lead_id": task["lead_id"], "reviewed_by": data.reviewed_by.strip(),
+        "channel": channel, "recipient": recipient, "review_event_id": review_event_id,
+    })
+    db.commit()
+
+    if decision == "rejected":
+        return {
+            "task_id": task_id,
+            "lead_id": task["lead_id"],
+            "decision": "rejected",
+            "delivery_status": "not_requested",
+            "sent": False,
+            "message": "Decision recorded. No customer message was sent.",
+        }
+
+    notification_payload = {
+        "event_id": review_event_id,
+        "task_id": task_id,
+        "lead_id": task["lead_id"],
+        "channel": channel,
+        "recipient": recipient,
+        "message": message,
+        "approved": True,
+        "send_enabled": True,
+    }
+    try:
+        delivery_result = _post_approved_notification(notification_payload)
+        db.execute(text("""UPDATE tasks SET delivery_status='sent', delivery_error=NULL, updated_at=NOW()
+            WHERE id=:id"""), {"id": task_id})
+        record_audit(db, "task", task_id, "customer_notification_sent", {
+            "review_event_id": review_event_id, "channel": channel, "recipient": recipient,
+        })
+        db.commit()
+        return {
+            "task_id": task_id,
+            "lead_id": task["lead_id"],
+            "decision": "approved",
+            "delivery_status": "sent",
+            "sent": True,
+            "channel": channel,
+            "recipient": recipient,
+            "workflow_response": delivery_result,
+        }
+    except Exception as exc:
+        # Do not automatically retry: a timeout can happen after n8n has sent.
+        # The operator must inspect Workflow 04 Executions before any manual retry.
+        safe_error = str(exc)[:2000]
+        db.execute(text("""UPDATE tasks SET delivery_status='delivery_unknown', delivery_error=:error,
+            updated_at=NOW() WHERE id=:id"""), {"error": safe_error, "id": task_id})
+        record_audit(db, "task", task_id, "customer_notification_result_unknown", {
+            "review_event_id": review_event_id, "error": safe_error,
+        })
+        db.commit()
+        return {
+            "task_id": task_id,
+            "lead_id": task["lead_id"],
+            "decision": "approved",
+            "delivery_status": "delivery_unknown",
+            "sent": None,
+            "warning": "Decision was saved, but delivery could not be confirmed. Check Workflow 04 Executions before retrying.",
+        }
 
 
 @app.delete("/api/tasks/{task_id}", dependencies=[Depends(require_key)])
@@ -605,8 +800,14 @@ def pipeline(db: Session = Depends(get_db)):
 
 # --------------------------- n8n integration contract ---------------------------
 @app.post("/api/events", dependencies=[Depends(require_key)])
-def receive_event(event: EventIn, x_webhook_secret: Optional[str] = Header(default=None), db: Session = Depends(get_db)):
-    if N8N_SHARED_SECRET and (not x_webhook_secret or not hmac.compare_digest(x_webhook_secret, N8N_SHARED_SECRET)):
+def receive_event(
+    event: EventIn,
+    x_webhook_secret: Optional[str] = Header(default=None),
+    x_northstar_webhook_secret: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    supplied_secret = x_northstar_webhook_secret or x_webhook_secret
+    if N8N_SHARED_SECRET and (not supplied_secret or not hmac.compare_digest(supplied_secret, N8N_SHARED_SECRET)):
         raise HTTPException(status_code=401, detail="Invalid webhook secret")
     row = db.execute(text("""INSERT INTO webhook_events(event_id,event_type,payload)
         VALUES(:event_id,:event_type,CAST(:payload AS JSONB))
@@ -670,7 +871,7 @@ def n8n_info():
         "lead_create": {"method": "POST", "path": "/api/leads", "idempotency_header": "Idempotency-Key"},
         "lead_update": {"method": "PATCH", "path": "/api/leads/{lead_id}"},
         "lead_analysis": {"method": "POST", "path": "/api/leads/{lead_id}/analysis"},
-        "tasks": {"list": "GET /api/tasks", "create": "POST /api/tasks", "update": "PATCH /api/tasks/{task_id}"},
+        "tasks": {"list": "GET /api/tasks", "create": "POST /api/tasks", "update": "PATCH /api/tasks/{task_id}", "decision": "POST /api/tasks/{task_id}/decision"},
         "outbox": {"poll": "GET /api/integrations/outbox", "ack": "POST /api/integrations/outbox/{event_id}/ack"},
         "events": {"method": "POST", "path": "/api/events", "optional_secret_header": "X-Webhook-Secret"},
         "notes": ["PostgreSQL is the system of record.", "Outbox events are committed in the same transaction as CRM changes.", "Use a secure tunnel for n8n Cloud; never expose PostgreSQL publicly."],

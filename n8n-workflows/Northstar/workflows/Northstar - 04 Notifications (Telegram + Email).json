@@ -1,0 +1,307 @@
+{
+  "name": "Northstar - 04 Notifications (Telegram + Email)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "northstar-notification",
+        "authentication": "headerAuth",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "121005f0-3222-418a-9be7-9b3dfbe311e6",
+      "name": "Webhook - Notification Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        224
+      ],
+      "webhookId": "79836eff-7fe3-4ff9-aff5-18b5301f2d32",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "X4e4ye03568oIaSI",
+          "name": "Northstar Internal Webhook"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const envelope = $input.first().json;\nconst data = envelope.body ?? envelope;\nconst channel = String(data.channel ?? '').trim().toLowerCase();\nconst message = String(data.message ?? '').trim();\nconst recipient = String(data.recipient ?? '').trim();\nconst approved = data.approved === true;\nconst sendEnabled = data.send_enabled === true;\nconst leadId = Number(data.lead_id);\nif (!message) throw new Error('message is required');\nif (!['telegram', 'email'].includes(channel)) throw new Error('channel must be telegram or email');\nif (!approved) throw new Error('Human approval is required before customer delivery');\nif (!sendEnabled) throw new Error('send_enabled must be true to send');\nif (!recipient) throw new Error('recipient is required');\nif (!Number.isInteger(leadId) || leadId <= 0) throw new Error('valid lead_id is required');\nif (channel === 'email' && !recipient.includes('@')) throw new Error('valid email recipient is required');\nreturn [{json:{lead_id:leadId,channel,message,recipient,approved,send_enabled:sendEnabled,delivery_status:'approved_for_delivery'}}];"
+      },
+      "id": "bc286a4c-9de4-406a-af81-c09ac8c09c88",
+      "name": "Validate Notification Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "approved-and-enabled",
+              "leftValue": "={{$json.approved && $json.send_enabled}}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "03f62ef8-88c1-4610-9ac4-9d143d6c615c",
+      "name": "Approved and Delivery Enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        480,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "telegram-channel",
+              "leftValue": "={{$json.channel}}",
+              "rightValue": "telegram",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0df008c3-9fe8-448b-91aa-c5da7b8e2ffb",
+      "name": "Channel is Telegram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        720,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{$json.recipient}}",
+        "text": "={{$json.message}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "654131f5-391f-4b34-bdd9-e215503b870c",
+      "name": "Telegram - Send Customer Message",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        976,
+        0
+      ],
+      "webhookId": "d3f1d87b-d40d-409f-91a1-7eeed1df69f6",
+      "credentials": {
+        "telegramApi": {
+          "id": "PRNqdm3ZSzNvmE7k",
+          "name": "Northstar Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {accepted: true, sent: true, channel: 'telegram', recipient: $node['Validate Notification Request'].json.recipient, result: $json} }}",
+        "options": {}
+      },
+      "id": "84b7fa0e-0813-4829-b08d-30c513faede0",
+      "name": "Respond - Telegram Sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1248,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {accepted: true, sent: true, channel: 'email', recipient: $node['Validate Notification Request'].json.recipient, result: $json} }}",
+        "options": {}
+      },
+      "id": "c1d5f570-1107-43c0-92e9-b08c1205719f",
+      "name": "Respond - Email Sent",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1248,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {accepted: true, sent: false, status: $json.delivery_status, message: 'No customer message was sent. Human approval and send_enabled=true are both required.'} }}",
+        "options": {}
+      },
+      "id": "baa4caca-49bb-43c3-9ce3-4d72b1e7ccfe",
+      "name": "Respond - Held Safely",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        720,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{$json.recipient}}",
+        "subject": "={{'Northstar CRM — Follow-up for Lead #' + $json.lead_id}}",
+        "emailType": "text",
+        "message": "={{$json.message}}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.3,
+      "position": [
+        976,
+        272
+      ],
+      "id": "6d09194a-bd7e-488b-90c0-78fcca1e327e",
+      "name": "Send a message",
+      "webhookId": "aa273a00-beef-4f0f-adec-1013828a85d0",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "2tbi0URznmmji8w3",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Notification Request": {
+      "main": [
+        [
+          {
+            "node": "Validate Notification Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Notification Request": {
+      "main": [
+        [
+          {
+            "node": "Approved and Delivery Enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Approved and Delivery Enabled?": {
+      "main": [
+        [
+          {
+            "node": "Channel is Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond - Held Safely",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Channel is Telegram?": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Send Customer Message",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send a message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Telegram - Send Customer Message": {
+      "main": [
+        [
+          {
+            "node": "Respond - Telegram Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond - Email Sent": {
+      "main": [
+        []
+      ]
+    },
+    "Send a message": {
+      "main": [
+        [
+          {
+            "node": "Respond - Email Sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "errorWorkflow": "R4EhOTkAXOYPl9dE",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": false
+  },
+  "versionId": "deee0867-7cf7-455a-abe9-0eb00e545058",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "3f7589d843c1fba39f9149871f746337b15b61f8d4a5554cc574b53d289d719c"
+  },
+  "nodeGroups": [],
+  "id": "oXpBQsdAWZrBx5xz",
+  "tags": []
+}
