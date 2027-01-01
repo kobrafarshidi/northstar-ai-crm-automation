@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Pencil, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, ArrowRight, Clock3, Save, Send } from 'lucide-react';
+import { ArrowLeft, ArrowRight, ArrowUpRight, Clock3, Save, Send } from 'lucide-react';
 import CRMLayout from './CRMLayout';
 import { useLanguage } from '../i18n/LanguageProvider';
 import { translations } from '../i18n/translations';
