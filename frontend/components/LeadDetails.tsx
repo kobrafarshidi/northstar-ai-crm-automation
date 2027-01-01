@@ -11,7 +11,7 @@ import { translations } from '../i18n/translations';
 type Company = { id: number; name: string };
 type Lead = {
   id: number; company_id?: number | null; full_name: string; email?: string | null;
-  phone?: string | null; company?: string | null; company_name?: string | null;
+  phone?: string | null; company?: string | null; company_name?: string | null; telegram_chat_id?: string | null;
   source: string; message?: string | null; customer_need?: string | null;
   budget?: number | string | null; purchase_timeline?: string | null;
   status: string; priority: string; lead_score: number | null; ai_summary?: string | null;
@@ -27,7 +27,7 @@ type ReviewTask = {
   review_recipient?: string | null;
 };
 type Details = { lead: Lead; activities: Activity[]; tasks: ReviewTask[] };
-type ApiResult = { sent?: boolean | null; delivery_status?: string; warning?: string; message?: string };
+type ApiResult = { sent?: boolean | null; delivery_status?: string; warning?: string; diagnostic?: string; message?: string };
 
 const stages = ['new', 'contacted', 'qualified', 'proposal', 'negotiation', 'won', 'lost'];
 
@@ -298,7 +298,7 @@ function HumanReviewTask({
 }) {
   const { t, language } = useLanguage();
   const [channel, setChannel] = useState<'email' | 'telegram'>(lead.email ? 'email' : 'telegram');
-  const [recipient, setRecipient] = useState(lead.email || '');
+  const [recipient, setRecipient] = useState(lead.email || lead.telegram_chat_id || '');
   const [message, setMessage] = useState(
     `Hello ${lead.full_name}, thank you for your interest. We would be happy to arrange a product consultation. Please let us know your preferred time.`,
   );
@@ -309,7 +309,7 @@ function HumanReviewTask({
 
   function changeChannel(next: 'email' | 'telegram') {
     setChannel(next);
-    setRecipient(next === 'email' ? (lead.email || '') : '');
+    setRecipient(next === 'email' ? (lead.email || '') : (lead.telegram_chat_id || ''));
     setLocalError('');
   }
 
@@ -334,7 +334,7 @@ function HumanReviewTask({
       } else if (result.delivery_status === 'sent' && result.sent === true) {
         onNotice(t('customerMessageSent'));
       } else {
-        onNotice(result.warning || t('deliveryNeedsChecking'));
+        onNotice([result.warning || t('deliveryNeedsChecking'), result.diagnostic].filter(Boolean).join(' — '));
       }
       await onComplete();
     } catch (e) {

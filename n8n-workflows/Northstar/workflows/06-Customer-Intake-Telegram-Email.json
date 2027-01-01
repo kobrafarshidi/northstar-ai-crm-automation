@@ -1,0 +1,270 @@
+{
+  "name": "Northstar - 06 Customer Intake (Telegram + Email)",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0601",
+      "name": "Telegram Trigger - Customer Request",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        220
+      ],
+      "credentials": {
+        "telegramApi": {
+          "name": "Northstar Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "q": "to:YOUR_SUPPORT_EMAIL is:unread"
+        },
+        "options": {}
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0602",
+      "name": "Gmail Trigger - Customer Request",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        460
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const input=$input.first().json;\nconst isTelegram=!!input.message?.chat?.id;\nconst msg=isTelegram?String(input.message?.text??'').trim():String(input.textPlain??input.text??input.snippet??'').trim();\nif(!msg) return [];\nlet name='Customer',email=null,phone=null,telegram_chat_id=null,source='email',eventId='';\nif(isTelegram){source='telegram';telegram_chat_id=String(input.message.chat.id);name=[input.message.from?.first_name,input.message.from?.last_name].filter(Boolean).join(' ')||input.message.from?.username||'Telegram customer';eventId='telegram-'+String(input.message.message_id??input.update_id??Date.now());}\nelse{const from=String(input.from?.text??input.from??input.sender??'');const match=from.match(/([^<]*)<([^>]+)>/);email=(match?match[2]:from.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i)?.[0]??'').trim().toLowerCase()||null;name=(match?match[1].replace(/[\\\"']/g,'').trim():email?.split('@')[0])||'Email customer';eventId='email-'+String(input.id??input.messageId??Date.now());}\nreturn [{json:{full_name:name,email,phone,telegram_chat_id,source,message:msg,source_event_id:eventId}}];"
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0603",
+      "name": "Normalize Customer Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://YOUR_BACKEND_VERCEL_DOMAIN/api/leads",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Idempotency-Key",
+              "value": "={{$json.source_event_id}}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {full_name:$json.full_name,email:$json.email,phone:$json.phone,telegram_chat_id:$json.telegram_chat_id,source:$json.source,message:$json.message} }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0604",
+      "name": "Create Lead in Northstar CRM",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        340
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Northstar CRM API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ {accepted:True, lead_id:$json.id??$json.lead?.id??null, message:'Customer request saved. Workflow 01 will process the CRM outbox event.'} }}",
+        "options": {}
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0606",
+      "name": "Intake Result",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1080,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "source-is-telegram",
+              "leftValue": "={{$node['Normalize Customer Request'].json.source}}",
+              "rightValue": "telegram",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0607",
+      "name": "Is Telegram Request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1060,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{$node['Normalize Customer Request'].json.telegram_chat_id}}",
+        "text": "={{'Thank you. Northstar received your request. Your reference number is Lead #' + $json.id + '. Our team will review it and contact you.'}}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0608",
+      "name": "Telegram - Confirm Receipt",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1340,
+        220
+      ],
+      "credentials": {
+        "telegramApi": {
+          "name": "Northstar Telegram Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sendTo": "={{$node['Normalize Customer Request'].json.email}}",
+        "subject": "Northstar received your request",
+        "emailType": "text",
+        "message": "={{'Thank you. Northstar received your request. Our team will review it and contact you. Your lead reference is #' + $json.id + '.'}}",
+        "options": {}
+      },
+      "id": "a16c2e3b-6e9c-4a2d-b1ab-0f6b3f1e0609",
+      "name": "Gmail - Confirm Receipt",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1340,
+        460
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram Trigger - Customer Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize Customer Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail Trigger - Customer Request": {
+      "main": [
+        [
+          {
+            "node": "Normalize Customer Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize Customer Request": {
+      "main": [
+        [
+          {
+            "node": "Create Lead in Northstar CRM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Telegram Request?": {
+      "main": [
+        [
+          {
+            "node": "Telegram - Confirm Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gmail - Confirm Receipt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Lead in Northstar CRM": {
+      "main": [
+        [
+          {
+            "node": "Is Telegram Request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "northstar-intake-v1",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

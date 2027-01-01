@@ -5,7 +5,7 @@ SCHEMA_STATEMENTS = [
     """CREATE TABLE IF NOT EXISTS leads (
         id BIGSERIAL PRIMARY KEY,
         full_name VARCHAR(160) NOT NULL,
-        email VARCHAR(255), phone VARCHAR(50), company VARCHAR(180),
+        email VARCHAR(255), phone VARCHAR(50), company VARCHAR(180), telegram_chat_id VARCHAR(80),
         source VARCHAR(40) NOT NULL DEFAULT 'manual', message TEXT,
         customer_need TEXT, budget NUMERIC, purchase_timeline VARCHAR(120),
         status VARCHAR(40) NOT NULL DEFAULT 'new', priority VARCHAR(20) NOT NULL DEFAULT 'unscored',
@@ -28,6 +28,7 @@ SCHEMA_STATEMENTS = [
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_event_id VARCHAR(120)",
+    "ALTER TABLE leads ADD COLUMN IF NOT EXISTS telegram_chat_id VARCHAR(80)",
     "ALTER TABLE leads ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ",
     "ALTER TABLE leads ALTER COLUMN budget TYPE NUMERIC USING budget::NUMERIC",
     "CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_source_event_id ON leads(source_event_id) WHERE source_event_id IS NOT NULL",

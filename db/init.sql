@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS leads (
   email VARCHAR(255),
   phone VARCHAR(50),
   company VARCHAR(180),
+  telegram_chat_id VARCHAR(80),
   company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL,
   contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL,
   source VARCHAR(40) NOT NULL DEFAULT 'manual',

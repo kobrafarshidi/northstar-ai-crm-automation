@@ -72,6 +72,7 @@ class LeadCreate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     company: Optional[str] = Field(default=None, max_length=180)
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     company_id: Optional[int] = None
     contact_id: Optional[int] = None
     source: str = Field(default="manual", max_length=40)
@@ -101,6 +102,7 @@ class LeadUpdate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     company: Optional[str] = Field(default=None, max_length=180)
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     company_id: Optional[int] = None
     contact_id: Optional[int] = None
     source: Optional[str] = Field(default=None, max_length=40)
@@ -321,8 +323,8 @@ def create_lead(data: LeadCreate, idempotency_key: Optional[str] = Header(defaul
         if existing:
             return dict(existing)
     try:
-        row = db.execute(text("""INSERT INTO leads(full_name,email,phone,company,company_id,contact_id,source,message,source_event_id)
-            VALUES(:full_name,:email,:phone,:company,:company_id,:contact_id,:source,:message,:source_event_id) RETURNING *"""),
+        row = db.execute(text("""INSERT INTO leads(full_name,email,phone,company,telegram_chat_id,company_id,contact_id,source,message,source_event_id)
+            VALUES(:full_name,:email,:phone,:company,:telegram_chat_id,:company_id,:contact_id,:source,:message,:source_event_id) RETURNING *"""),
             {**data.model_dump(), "source_event_id": source_event_id}).mappings().one()
         db.execute(text("INSERT INTO activities(lead_id,activity_type,description) VALUES(:id,'system','Lead created')"), {"id": row["id"]})
         record_audit(db, "lead", row["id"], "created", {"source": data.source})
@@ -362,6 +364,21 @@ def update_lead(lead_id: int, data: LeadUpdate, db: Session = Depends(get_db)):
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
             raise HTTPException(status_code=422, detail="Invalid email address")
         values["email"] = email
+    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
+        chat_id = str(values["telegram_chat_id"]).strip()
+        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
+            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
+        values["telegram_chat_id"] = chat_id or None
+    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
+        chat_id = str(values["telegram_chat_id"]).strip()
+        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
+            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
+        values["telegram_chat_id"] = chat_id or None
+    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
+        chat_id = str(values["telegram_chat_id"]).strip()
+        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
+            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
+        values["telegram_chat_id"] = chat_id or None
     if "status" in values and values["status"] is None:
         raise HTTPException(status_code=422, detail="Status cannot be null")
     if "priority" in values and values["priority"] is None:
@@ -609,6 +626,31 @@ def update_task(task_id: int, data: TaskUpdate, db: Session = Depends(get_db)):
     return dict(db.execute(text("SELECT * FROM tasks WHERE id=:id"), {"id": task_id}).mappings().one())
 
 
+<<<<<<< HEAD
+=======
+@app.get("/api/tasks/{task_id}", dependencies=[Depends(require_key)])
+def get_task(task_id: int, db: Session = Depends(get_db)):
+    task = db.execute(text("""SELECT t.*, l.full_name AS lead_name, l.email AS lead_email,
+            l.telegram_chat_id AS lead_telegram_chat_id
+        FROM tasks t LEFT JOIN leads l ON l.id=t.lead_id
+        WHERE t.id=:id AND t.deleted_at IS NULL"""), {"id": task_id}).mappings().first()
+    if not task:
+        raise HTTPException(status_code=404, detail="Task not found")
+    history = db.execute(text("""SELECT id, action, actor, details, created_at
+        FROM audit_logs WHERE entity_type='task' AND entity_id=:id
+        ORDER BY created_at DESC LIMIT 100"""), {"id": task_id}).mappings().all()
+    lead_activities = []
+    if task["lead_id"]:
+        lead_activities = db.execute(text("""SELECT id, activity_type, description, created_at
+            FROM activities WHERE lead_id=:lead_id ORDER BY created_at DESC LIMIT 100"""),
+            {"lead_id": task["lead_id"]}).mappings().all()
+    return {"task": dict(task), "history": [dict(x) for x in history],
+            "lead_activities": [dict(x) for x in lead_activities]}
+
+
+
+
+>>>>>>> 95755ac (Update all project files)
 @app.post("/api/tasks/{task_id}/decision", dependencies=[Depends(require_key)])
 def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(get_db)):
     """Record an explicit human decision; only approval can call Workflow 04."""
@@ -667,7 +709,11 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             review_message=:message,
             review_event_id=:review_event_id,
             delivery_status=:delivery_status,
+<<<<<<< HEAD
             status='completed',
+=======
+            status=CASE WHEN :decision='rejected' THEN 'completed' ELSE 'in_progress' END,
+>>>>>>> 95755ac (Update all project files)
             updated_at=NOW()
         WHERE id=:id"""), {
         "decision": decision,
@@ -718,7 +764,11 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
     }
     try:
         delivery_result = _post_approved_notification(notification_payload)
+<<<<<<< HEAD
         db.execute(text("""UPDATE tasks SET delivery_status='sent', delivery_error=NULL, updated_at=NOW()
+=======
+        db.execute(text("""UPDATE tasks SET delivery_status='sent', status='completed', delivery_error=NULL, updated_at=NOW()
+>>>>>>> 95755ac (Update all project files)
             WHERE id=:id"""), {"id": task_id})
         # Keep the approved outbound message in the lead timeline so the CRM
         # conversation history reflects what was actually delivered.
@@ -758,6 +808,10 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             "delivery_status": "delivery_unknown",
             "sent": None,
             "warning": "Decision was saved, but delivery could not be confirmed. Check Workflow 04 Executions before retrying.",
+<<<<<<< HEAD
+=======
+            "diagnostic": safe_error,
+>>>>>>> 95755ac (Update all project files)
         }
 
 
