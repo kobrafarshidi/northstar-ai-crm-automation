@@ -10,7 +10,7 @@ All `/api/*` endpoints require:
 X-API-Key: <CRM_API_KEY>
 ```
 
-Inbound event callbacks also require `X-Webhook-Secret` whenever `N8N_SHARED_SECRET` is configured on the Backend.
+Inbound callbacks to `/api/events` accept `X-Webhook-Secret` or `X-Northstar-Webhook-Secret` when `N8N_SHARED_SECRET` is configured. For the Backend-to-Workflow-04 notification call, the Backend sends `X-Northstar-Webhook-Secret`; configure the Workflow 04 Header Auth credential with that exact header name and the same value as `N8N_SHARED_SECRET`.
 
 ## Main CRM tools
 

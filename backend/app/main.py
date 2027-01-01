@@ -720,6 +720,13 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
         delivery_result = _post_approved_notification(notification_payload)
         db.execute(text("""UPDATE tasks SET delivery_status='sent', delivery_error=NULL, updated_at=NOW()
             WHERE id=:id"""), {"id": task_id})
+        # Keep the approved outbound message in the lead timeline so the CRM
+        # conversation history reflects what was actually delivered.
+        db.execute(text("""INSERT INTO activities(lead_id, activity_type, description)
+            VALUES(:lead_id, 'message', :description)"""), {
+            "lead_id": task["lead_id"],
+            "description": f"Outbound {channel} message sent to {recipient}:\n{message}"[:10000],
+        })
         record_audit(db, "task", task_id, "customer_notification_sent", {
             "review_event_id": review_event_id, "channel": channel, "recipient": recipient,
         })

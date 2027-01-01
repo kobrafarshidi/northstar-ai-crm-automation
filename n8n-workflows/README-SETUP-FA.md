@@ -46,3 +46,13 @@ n8n Cloud نمی‌تواند به `localhost` کامپیوتر شما دستر�
 ۵. Error Handler → ثبت خطا بدون ذخیره Secret یا اطلاعات شخصی غیرضروری.
 
 فعلاً فقط Workflow شماره ۱ را Import و آزمایش کنید.
+
+
+## تنظیم امن Workflow 04 برای ارسال پاسخ تأییدشده
+
+- در Backend، متغیر `N8N_NOTIFICATION_WEBHOOK_URL` باید آدرس Production مربوط به Workflow 04 باشد؛ نه `webhook-test`.
+- در Backend، متغیر `N8N_SHARED_SECRET` را با یک مقدار تصادفی قوی تنظیم کنید.
+- در Credential از نوع Header Auth در n8n، نام Header باید دقیقاً `X-Northstar-Webhook-Secret` باشد و مقدار آن با `N8N_SHARED_SECRET` در Backend یکسان باشد.
+- Workflow 04 فقط وقتی پیام را ارسال می‌کند که هر دو مقدار `approved=true` و `send_enabled=true` باشند.
+- برای ایمیل، گیرنده باید با ایمیل ثبت‌شده همان Lead یکسان باشد. برای تلگرام، شناسه عددی chat ID لازم است.
+- اگر Backend وضعیت `delivery_unknown` برگرداند، پیش از هر تلاش مجدد ابتدا Executions در Workflow 04 را بررسی کنید تا پیام تکراری ارسال نشود.
