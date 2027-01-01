@@ -22,19 +22,28 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from .schema import ensure_schema
 
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://aicrm:change_this_local_password@localhost:5432/aicrm")
+DATABASE_URL = os.getenv("DATABASE_URL", "postgresql+psycopg://aicrm:change_this_local_password@localhost:5432/aicrm").strip()
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgres://"):]
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = "postgresql+psycopg://" + DATABASE_URL[len("postgresql://"): ]
 API_KEY = os.getenv("API_KEY", "")
 N8N_SHARED_SECRET = os.getenv("N8N_SHARED_SECRET", "")
-N8N_NOTIFICATION_WEBHOOK_URL = os.getenv("N8N_NOTIFICATION_WEBHOOK_URL", "").strip()
+N8N_NOTIFICATION_WEBHOOK_URL = (os.getenv("N8N_NOTIFICATION_WEBHOOK_URL") or os.getenv("N8N_WEBHOOK_URL", "")).strip()
+N8N_API_URL = os.getenv("N8N_API_URL", "").strip().rstrip("/")
+N8N_API_KEY = os.getenv("N8N_API_KEY", "").strip()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
     future=True,
     pool_size=1,
     max_overflow=0,
+    pool_recycle=300,
     connect_args={
         "prepare_threshold": None,
-        "sslmode": "require",
+        # Supabase requires TLS; local Docker PostgreSQL usually does not enable SSL.
+        "sslmode": "require" if "supabase" in DATABASE_URL.lower() else os.getenv("DB_SSLMODE", "prefer"),
     },
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
@@ -72,9 +81,9 @@ class LeadCreate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     company: Optional[str] = Field(default=None, max_length=180)
-    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     company_id: Optional[int] = None
     contact_id: Optional[int] = None
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     source: str = Field(default="manual", max_length=40)
     message: Optional[str] = None
 
@@ -102,9 +111,9 @@ class LeadUpdate(BaseModel):
     email: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = Field(default=None, max_length=50)
     company: Optional[str] = Field(default=None, max_length=180)
-    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     company_id: Optional[int] = None
     contact_id: Optional[int] = None
+    telegram_chat_id: Optional[str] = Field(default=None, max_length=80)
     source: Optional[str] = Field(default=None, max_length=40)
     message: Optional[str] = None
     status: Optional[Literal["new", "contacted", "qualified", "proposal", "negotiation", "won", "lost"]] = None
@@ -177,6 +186,7 @@ class TaskCreate(BaseModel):
     priority: Literal["low", "medium", "high"] = "medium"
     status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending"
     assigned_to: Optional[str] = Field(default=None, max_length=160)
+    requires_review: bool = False
 
 
 class TaskUpdate(BaseModel):
@@ -187,6 +197,25 @@ class TaskUpdate(BaseModel):
     priority: Optional[Literal["low", "medium", "high"]] = None
     status: Optional[Literal["pending", "in_progress", "completed", "cancelled"]] = None
     assigned_to: Optional[str] = Field(default=None, max_length=160)
+    requires_review: Optional[bool] = None
+
+
+class CampaignCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=180)
+    channel: Literal["email", "telegram", "website"] = "email"
+    status: Literal["draft", "scheduled", "active", "paused", "completed"] = "draft"
+    description: Optional[str] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
+
+
+class CampaignUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=2, max_length=180)
+    channel: Optional[Literal["email", "telegram", "website"]] = None
+    status: Optional[Literal["draft", "scheduled", "active", "paused", "completed"]] = None
+    description: Optional[str] = None
+    starts_at: Optional[datetime] = None
+    ends_at: Optional[datetime] = None
 
 
 class TaskDecisionRequest(BaseModel):
@@ -197,6 +226,15 @@ class TaskDecisionRequest(BaseModel):
     channel: Optional[Literal["telegram", "email"]] = None
     recipient: Optional[str] = Field(default=None, max_length=255)
     message: Optional[str] = Field(default=None, min_length=1, max_length=10000)
+
+
+class NotificationResult(BaseModel):
+    event_id: str = Field(min_length=1, max_length=120)
+    task_id: int = Field(gt=0)
+    sent: bool
+    channel: Optional[Literal["telegram", "email"]] = None
+    provider_message_id: Optional[str] = Field(default=None, max_length=255)
+    error: Optional[str] = Field(default=None, max_length=2000)
 
 
 class EventIn(BaseModel):
@@ -323,8 +361,8 @@ def create_lead(data: LeadCreate, idempotency_key: Optional[str] = Header(defaul
         if existing:
             return dict(existing)
     try:
-        row = db.execute(text("""INSERT INTO leads(full_name,email,phone,company,telegram_chat_id,company_id,contact_id,source,message,source_event_id)
-            VALUES(:full_name,:email,:phone,:company,:telegram_chat_id,:company_id,:contact_id,:source,:message,:source_event_id) RETURNING *"""),
+        row = db.execute(text("""INSERT INTO leads(full_name,email,phone,company,company_id,contact_id,telegram_chat_id,source,message,source_event_id)
+            VALUES(:full_name,:email,:phone,:company,:company_id,:contact_id,:telegram_chat_id,:source,:message,:source_event_id) RETURNING *"""),
             {**data.model_dump(), "source_event_id": source_event_id}).mappings().one()
         db.execute(text("INSERT INTO activities(lead_id,activity_type,description) VALUES(:id,'system','Lead created')"), {"id": row["id"]})
         record_audit(db, "lead", row["id"], "created", {"source": data.source})
@@ -364,21 +402,6 @@ def update_lead(lead_id: int, data: LeadUpdate, db: Session = Depends(get_db)):
         if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
             raise HTTPException(status_code=422, detail="Invalid email address")
         values["email"] = email
-    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
-        chat_id = str(values["telegram_chat_id"]).strip()
-        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
-            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
-        values["telegram_chat_id"] = chat_id or None
-    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
-        chat_id = str(values["telegram_chat_id"]).strip()
-        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
-            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
-        values["telegram_chat_id"] = chat_id or None
-    if "telegram_chat_id" in values and values["telegram_chat_id"] is not None:
-        chat_id = str(values["telegram_chat_id"]).strip()
-        if chat_id and not re.fullmatch(r"-?\d+", chat_id):
-            raise HTTPException(status_code=422, detail="Telegram chat ID must be numeric")
-        values["telegram_chat_id"] = chat_id or None
     if "status" in values and values["status"] is None:
         raise HTTPException(status_code=422, detail="Status cannot be null")
     if "priority" in values and values["priority"] is None:
@@ -569,20 +592,22 @@ def _post_approved_notification(payload: dict[str, Any]) -> dict[str, Any]:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=35) as response:
-            raw = response.read().decode("utf-8", errors="replace")
-            result = json.loads(raw) if raw else {}
+        # Workflow 04 acknowledges receipt immediately; delivery confirmation is
+        # sent asynchronously to /api/integrations/notification-result.
+        with urllib.request.urlopen(request, timeout=8) as response:
+            raw = response.read().decode("utf-8", errors="replace")[:1000]
             if response.status < 200 or response.status >= 300:
                 raise RuntimeError(f"Workflow 04 returned HTTP {response.status}")
+            try:
+                result = json.loads(raw) if raw else {}
+            except json.JSONDecodeError:
+                result = {"response": raw}
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")[:1000]
         raise RuntimeError(f"Workflow 04 returned HTTP {exc.code}: {detail}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(f"Could not confirm Workflow 04 delivery: {exc}") from exc
-
-    if result.get("sent") is not True:
-        raise RuntimeError(f"Workflow 04 did not confirm delivery: {json.dumps(result, ensure_ascii=False)[:1000]}")
-    return result
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"Could not hand off notification to Workflow 04: {exc}") from exc
+    return {"accepted": True, "queued": True, "workflow_response": result}
 
 
 # --------------------------- Tasks and follow-ups ---------------------------
@@ -598,12 +623,24 @@ def list_tasks(task_status: Optional[str] = Query(default=None, alias="status"),
     return [dict(r) for r in rows]
 
 
+@app.get("/api/tasks/{task_id}", dependencies=[Depends(require_key)])
+def get_task(task_id: int, db: Session = Depends(get_db)):
+    row = db.execute(text("""SELECT t.*, l.full_name AS lead_name, l.email AS lead_email, l.telegram_chat_id AS lead_telegram_chat_id
+        FROM tasks t LEFT JOIN leads l ON l.id=t.lead_id
+        WHERE t.id=:id AND t.deleted_at IS NULL"""), {"id": task_id}).mappings().first()
+    if not row:
+        raise HTTPException(status_code=404, detail="Task not found")
+    logs = db.execute(text("""SELECT * FROM audit_logs WHERE entity_type='task' AND entity_id=:id
+        ORDER BY created_at DESC LIMIT 50"""), {"id": task_id}).mappings().all()
+    return {"task": dict(row), "history": [dict(item) for item in logs]}
+
+
 @app.post("/api/tasks", status_code=201, dependencies=[Depends(require_key)])
 def create_task(data: TaskCreate, db: Session = Depends(get_db)):
     if data.lead_id:
         get_active_lead(db, data.lead_id)
-    row = db.execute(text("""INSERT INTO tasks(title,description,lead_id,due_at,priority,status,assigned_to)
-        VALUES(:title,:description,:lead_id,:due_at,:priority,:status,:assigned_to) RETURNING *"""), data.model_dump()).mappings().one()
+    row = db.execute(text("""INSERT INTO tasks(title,description,lead_id,due_at,priority,status,assigned_to,requires_review)
+        VALUES(:title,:description,:lead_id,:due_at,:priority,:status,:assigned_to,:requires_review) RETURNING *"""), data.model_dump()).mappings().one()
     record_audit(db, "task", row["id"], "created", {"lead_id": data.lead_id})
     enqueue_event(db, "task.created", {"task_id": row["id"], "lead_id": data.lead_id})
     db.commit()
@@ -626,41 +663,18 @@ def update_task(task_id: int, data: TaskUpdate, db: Session = Depends(get_db)):
     return dict(db.execute(text("SELECT * FROM tasks WHERE id=:id"), {"id": task_id}).mappings().one())
 
 
-<<<<<<< HEAD
-=======
-@app.get("/api/tasks/{task_id}", dependencies=[Depends(require_key)])
-def get_task(task_id: int, db: Session = Depends(get_db)):
-    task = db.execute(text("""SELECT t.*, l.full_name AS lead_name, l.email AS lead_email,
-            l.telegram_chat_id AS lead_telegram_chat_id
-        FROM tasks t LEFT JOIN leads l ON l.id=t.lead_id
-        WHERE t.id=:id AND t.deleted_at IS NULL"""), {"id": task_id}).mappings().first()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    history = db.execute(text("""SELECT id, action, actor, details, created_at
-        FROM audit_logs WHERE entity_type='task' AND entity_id=:id
-        ORDER BY created_at DESC LIMIT 100"""), {"id": task_id}).mappings().all()
-    lead_activities = []
-    if task["lead_id"]:
-        lead_activities = db.execute(text("""SELECT id, activity_type, description, created_at
-            FROM activities WHERE lead_id=:lead_id ORDER BY created_at DESC LIMIT 100"""),
-            {"lead_id": task["lead_id"]}).mappings().all()
-    return {"task": dict(task), "history": [dict(x) for x in history],
-            "lead_activities": [dict(x) for x in lead_activities]}
-
-
-
-
->>>>>>> 95755ac (Update all project files)
 @app.post("/api/tasks/{task_id}/decision", dependencies=[Depends(require_key)])
 def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(get_db)):
     """Record an explicit human decision; only approval can call Workflow 04."""
     task = db.execute(text("""SELECT t.*, l.full_name AS lead_name, l.email AS lead_email,
-            l.deleted_at AS lead_deleted_at
+            l.telegram_chat_id AS lead_telegram_chat_id, l.deleted_at AS lead_deleted_at
         FROM tasks t LEFT JOIN leads l ON l.id=t.lead_id
         WHERE t.id=:id AND t.deleted_at IS NULL
         FOR UPDATE OF t"""), {"id": task_id}).mappings().first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if not task["requires_review"]:
+        raise HTTPException(status_code=409, detail="This task is not marked for human review")
     if task["status"] != "pending":
         raise HTTPException(status_code=409, detail="Only pending review tasks can receive a decision")
     if task["review_decision"] != "pending":
@@ -685,9 +699,10 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             if not lead_email or recipient != lead_email:
                 raise HTTPException(status_code=422, detail="For email delivery, recipient must match the lead's saved email address")
         else:
-            recipient = (data.recipient or "").strip()
-            if not re.fullmatch(r"-?\d+", recipient):
-                raise HTTPException(status_code=422, detail="For Telegram delivery, recipient must be a numeric chat ID")
+            saved_chat_id = (task["lead_telegram_chat_id"] or "").strip()
+            recipient = (data.recipient or saved_chat_id).strip()
+            if not saved_chat_id or not re.fullmatch(r"-?\d+", saved_chat_id) or recipient != saved_chat_id:
+                raise HTTPException(status_code=422, detail="For Telegram delivery, recipient must match the lead's saved Telegram chat ID")
         channel = data.channel
         message = data.message.strip()
         if not N8N_NOTIFICATION_WEBHOOK_URL or not N8N_SHARED_SECRET:
@@ -709,11 +724,7 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             review_message=:message,
             review_event_id=:review_event_id,
             delivery_status=:delivery_status,
-<<<<<<< HEAD
             status='completed',
-=======
-            status=CASE WHEN :decision='rejected' THEN 'completed' ELSE 'in_progress' END,
->>>>>>> 95755ac (Update all project files)
             updated_at=NOW()
         WHERE id=:id"""), {
         "decision": decision,
@@ -764,20 +775,7 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
     }
     try:
         delivery_result = _post_approved_notification(notification_payload)
-<<<<<<< HEAD
-        db.execute(text("""UPDATE tasks SET delivery_status='sent', delivery_error=NULL, updated_at=NOW()
-=======
-        db.execute(text("""UPDATE tasks SET delivery_status='sent', status='completed', delivery_error=NULL, updated_at=NOW()
->>>>>>> 95755ac (Update all project files)
-            WHERE id=:id"""), {"id": task_id})
-        # Keep the approved outbound message in the lead timeline so the CRM
-        # conversation history reflects what was actually delivered.
-        db.execute(text("""INSERT INTO activities(lead_id, activity_type, description)
-            VALUES(:lead_id, 'message', :description)"""), {
-            "lead_id": task["lead_id"],
-            "description": f"Outbound {channel} message sent to {recipient}:\n{message}"[:10000],
-        })
-        record_audit(db, "task", task_id, "customer_notification_sent", {
+        record_audit(db, "task", task_id, "customer_notification_queued", {
             "review_event_id": review_event_id, "channel": channel, "recipient": recipient,
         })
         db.commit()
@@ -785,11 +783,12 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             "task_id": task_id,
             "lead_id": task["lead_id"],
             "decision": "approved",
-            "delivery_status": "sent",
-            "sent": True,
+            "delivery_status": "dispatching",
+            "sent": None,
             "channel": channel,
             "recipient": recipient,
             "workflow_response": delivery_result,
+            "message": "Notification accepted by Workflow 04; final delivery status will be updated by callback.",
         }
     except Exception as exc:
         # Do not automatically retry: a timeout can happen after n8n has sent.
@@ -808,10 +807,6 @@ def decide_task(task_id: int, data: TaskDecisionRequest, db: Session = Depends(g
             "delivery_status": "delivery_unknown",
             "sent": None,
             "warning": "Decision was saved, but delivery could not be confirmed. Check Workflow 04 Executions before retrying.",
-<<<<<<< HEAD
-=======
-            "diagnostic": safe_error,
->>>>>>> 95755ac (Update all project files)
         }
 
 
@@ -857,6 +852,160 @@ def pipeline(db: Session = Depends(get_db)):
     counts = {stage: 0 for stage in LEAD_STATUSES}
     counts.update({r["status"]: r["count"] for r in stages})
     return {"stages": [{"status": stage, "count": counts[stage]} for stage in LEAD_STATUSES], "leads": [dict(r) for r in rows]}
+
+
+# --------------------------- Operations, analytics and campaigns ---------------------------
+@app.get("/api/analytics", dependencies=[Depends(require_key)])
+def analytics(db: Session = Depends(get_db)):
+    summary = db.execute(text("""SELECT COUNT(*) AS total_leads,
+        COUNT(*) FILTER (WHERE status NOT IN ('won','lost')) AS open_leads,
+        COUNT(*) FILTER (WHERE status='won') AS won_leads,
+        COUNT(*) FILTER (WHERE status='lost') AS lost_leads,
+        COUNT(*) FILTER (WHERE priority='high') AS high_priority,
+        COUNT(*) FILTER (WHERE created_at >= NOW() - INTERVAL '30 days') AS leads_last_30_days
+        FROM leads WHERE deleted_at IS NULL""")).mappings().one()
+    by_status = db.execute(text("""SELECT status AS label, COUNT(*) AS value FROM leads
+        WHERE deleted_at IS NULL GROUP BY status ORDER BY status""")).mappings().all()
+    by_source = db.execute(text("""SELECT source AS label, COUNT(*) AS value FROM leads
+        WHERE deleted_at IS NULL GROUP BY source ORDER BY value DESC""")).mappings().all()
+    task_counts = db.execute(text("""SELECT status AS label, COUNT(*) AS value FROM tasks
+        WHERE deleted_at IS NULL GROUP BY status ORDER BY status""")).mappings().all()
+    daily = db.execute(text("""SELECT TO_CHAR(day, 'YYYY-MM-DD') AS label, COUNT(l.id) AS value
+        FROM generate_series(CURRENT_DATE - INTERVAL '13 days', CURRENT_DATE, INTERVAL '1 day') AS days(day)
+        LEFT JOIN leads l ON l.created_at::date=day::date AND l.deleted_at IS NULL
+        GROUP BY day ORDER BY day""")).mappings().all()
+    return {"summary": dict(summary), "by_status": [dict(x) for x in by_status],
+            "by_source": [dict(x) for x in by_source], "tasks": [dict(x) for x in task_counts],
+            "daily_leads": [dict(x) for x in daily]}
+
+
+@app.get("/api/integrations", dependencies=[Depends(require_key)])
+def integrations_status(db: Session = Depends(get_db)):
+    db.execute(text("SELECT 1"))
+    db_host = urlsplit(DATABASE_URL.replace("postgresql+psycopg://", "postgresql://", 1)).hostname or "configured database"
+    return {"database": {"name": "Supabase / PostgreSQL" if "supabase" in db_host else "PostgreSQL", "status": "connected", "host": db_host},
+        "website": {"status": "available", "detail": "Website requests can be submitted through the Frontend server API."},
+        "n8n": {"status": "configured" if N8N_NOTIFICATION_WEBHOOK_URL and N8N_SHARED_SECRET else "needs_configuration",
+                "webhook_configured": bool(N8N_NOTIFICATION_WEBHOOK_URL), "shared_secret_configured": bool(N8N_SHARED_SECRET),
+                "api_configured": bool(N8N_API_URL and N8N_API_KEY)},
+        "telegram": {"status": "managed_in_n8n", "detail": "Requires a Telegram credential on the corresponding n8n workflow."},
+        "gmail": {"status": "managed_in_n8n", "detail": "Requires a Gmail OAuth2 credential on the corresponding n8n workflow."}}
+
+
+@app.get("/api/workflows", dependencies=[Depends(require_key)])
+def workflow_status():
+    expected = [
+        {"key": "01", "name": "Lead Processing", "purpose": "Qualify leads and create review tasks"},
+        {"key": "02", "name": "Human Review", "purpose": "Create a review task for high-priority leads"},
+        {"key": "03", "name": "Follow-up Scheduler", "purpose": "Find tasks due for follow-up"},
+        {"key": "04", "name": "Notifications", "purpose": "Deliver explicitly approved customer messages"},
+        {"key": "05", "name": "Error Handling", "purpose": "Capture and report workflow failures"},
+        {"key": "06", "name": "Customer Intake", "purpose": "Receive Gmail, Telegram and website requests"},
+    ]
+    if not (N8N_API_URL and N8N_API_KEY):
+        return {"connected": False, "detail": "N8N_API_URL and N8N_API_KEY are not configured; workflow activation cannot be verified remotely.",
+                "workflows": [{**item, "status": "not_verified"} for item in expected]}
+    try:
+        req = urllib.request.Request(f"{N8N_API_URL}/api/v1/workflows?limit=250",
+            headers={"X-N8N-API-KEY": N8N_API_KEY, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=12) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        found = data.get("data", []) if isinstance(data, dict) else []
+        by_name = {str(w.get("name", "")).lower(): w for w in found}
+        rows = []
+        for item in expected:
+            match = next((w for name, w in by_name.items() if item["name"].lower() in name and (item["key"] in name or name.startswith("northstar"))), None)
+            rows.append({**item, "status": "active" if match and match.get("active") else "inactive" if match else "not_found",
+                         "workflow_id": match.get("id") if match else None})
+        return {"connected": True, "workflows": rows}
+    except Exception:
+        return {"connected": False, "detail": "n8n API could not be reached. Check the API URL and key.",
+                "workflows": [{**item, "status": "not_verified"} for item in expected]}
+
+
+@app.get("/api/agents", dependencies=[Depends(require_key)])
+def agent_status():
+    return {"agents": [
+        {"name": "Lead Qualification", "purpose": "Score incoming leads and summarize customer intent", "status": "configured" if OPENAI_API_KEY else "needs_configuration", "dependency": "OpenAI API + Workflow 01"},
+        {"name": "Human Review Assistant", "purpose": "Prepare a recommended response for staff approval", "status": "workflow_dependent", "dependency": "Workflow 02 + CRM approval"},
+        {"name": "Follow-up Assistant", "purpose": "Identify due follow-ups and notify the sales team", "status": "workflow_dependent", "dependency": "Workflow 03 + notification credentials"},
+    ]}
+
+
+@app.get("/api/campaigns", dependencies=[Depends(require_key)])
+def list_campaigns(db: Session = Depends(get_db)):
+    rows = db.execute(text("SELECT * FROM campaigns WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 300")).mappings().all()
+    return [dict(row) for row in rows]
+
+
+@app.post("/api/campaigns", status_code=201, dependencies=[Depends(require_key)])
+def create_campaign(data: CampaignCreate, db: Session = Depends(get_db)):
+    row = db.execute(text("""INSERT INTO campaigns(name,channel,status,description,starts_at,ends_at)
+        VALUES(:name,:channel,:status,:description,:starts_at,:ends_at) RETURNING *"""), data.model_dump()).mappings().one()
+    record_audit(db, "campaign", row["id"], "created", {"channel": data.channel})
+    enqueue_event(db, "campaign.created", {"campaign_id": row["id"]})
+    db.commit()
+    return dict(row)
+
+
+@app.patch("/api/campaigns/{campaign_id}", dependencies=[Depends(require_key)])
+def update_campaign(campaign_id: int, data: CampaignUpdate, db: Session = Depends(get_db)):
+    exists = db.execute(text("SELECT id FROM campaigns WHERE id=:id AND deleted_at IS NULL"), {"id": campaign_id}).first()
+    if not exists: raise HTTPException(404, "Campaign not found")
+    values = data.model_dump(exclude_unset=True)
+    if values:
+        sets = ", ".join(f"{key}=:{key}" for key in values)
+        db.execute(text(f"UPDATE campaigns SET {sets}, updated_at=NOW() WHERE id=:id"), {**values, "id": campaign_id})
+        record_audit(db, "campaign", campaign_id, "updated", {"fields": sorted(values)})
+        enqueue_event(db, "campaign.updated", {"campaign_id": campaign_id, "fields": sorted(values)})
+    db.commit()
+    return dict(db.execute(text("SELECT * FROM campaigns WHERE id=:id"), {"id": campaign_id}).mappings().one())
+
+
+@app.delete("/api/campaigns/{campaign_id}", dependencies=[Depends(require_key)])
+def delete_campaign(campaign_id: int, db: Session = Depends(get_db)):
+    result = db.execute(text("UPDATE campaigns SET deleted_at=NOW(), updated_at=NOW() WHERE id=:id AND deleted_at IS NULL RETURNING id"), {"id": campaign_id}).first()
+    if not result: raise HTTPException(404, "Campaign not found")
+    record_audit(db, "campaign", campaign_id, "soft_deleted")
+    db.commit()
+    return {"deleted": True, "campaign_id": campaign_id}
+
+
+@app.get("/api/settings", dependencies=[Depends(require_key)])
+def safe_settings():
+    return {"environment": os.getenv("APP_ENV", "production"), "database_configured": bool(DATABASE_URL),
+        "database_provider": "supabase" if "supabase" in DATABASE_URL.lower() else "postgresql",
+        "api_key_configured": bool(API_KEY), "n8n_webhook_configured": bool(N8N_NOTIFICATION_WEBHOOK_URL),
+        "n8n_shared_secret_configured": bool(N8N_SHARED_SECRET), "n8n_api_configured": bool(N8N_API_URL and N8N_API_KEY),
+        "openai_configured": bool(OPENAI_API_KEY), "note": "Secrets are intentionally never returned by this endpoint."}
+
+
+@app.post("/api/integrations/notification-result")
+def notification_result(
+    data: NotificationResult,
+    x_northstar_webhook_secret: Optional[str] = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    if not N8N_SHARED_SECRET:
+        raise HTTPException(status_code=503, detail="N8N_SHARED_SECRET is not configured")
+    if not x_northstar_webhook_secret or not hmac.compare_digest(x_northstar_webhook_secret, N8N_SHARED_SECRET):
+        raise HTTPException(status_code=401, detail="Invalid webhook secret")
+    delivery_status = "sent" if data.sent else "failed"
+    result = db.execute(text("""UPDATE tasks SET delivery_status=:delivery_status,
+        delivery_error=:error, updated_at=NOW()
+        WHERE id=:task_id AND review_event_id=:event_id AND review_decision='approved'
+        RETURNING id, lead_id"""), {
+        "delivery_status": delivery_status, "error": None if data.sent else (data.error or "Provider send failed")[:2000],
+        "task_id": data.task_id, "event_id": data.event_id,
+    }).mappings().first()
+    if not result:
+        raise HTTPException(status_code=404, detail="Matching approved notification task was not found")
+    record_audit(db, "task", data.task_id, "customer_notification_sent" if data.sent else "customer_notification_failed", {
+        "event_id": data.event_id, "channel": data.channel, "provider_message_id": data.provider_message_id,
+        "error": data.error if not data.sent else None,
+    })
+    db.commit()
+    return {"accepted": True, "task_id": data.task_id, "event_id": data.event_id, "delivery_status": delivery_status}
 
 
 # --------------------------- n8n integration contract ---------------------------
@@ -934,6 +1083,8 @@ def n8n_info():
         "lead_analysis": {"method": "POST", "path": "/api/leads/{lead_id}/analysis"},
         "tasks": {"list": "GET /api/tasks", "create": "POST /api/tasks", "update": "PATCH /api/tasks/{task_id}", "decision": "POST /api/tasks/{task_id}/decision"},
         "outbox": {"poll": "GET /api/integrations/outbox", "ack": "POST /api/integrations/outbox/{event_id}/ack"},
+        "notification_result": {"method": "POST", "path": "/api/integrations/notification-result", "secret_header": "X-Northstar-Webhook-Secret"},
+        "workflow_04": {"method": "POST", "path": "/webhook/northstar-notification", "response": "Immediate handoff; provider result arrives by callback"},
         "events": {"method": "POST", "path": "/api/events", "optional_secret_header": "X-Webhook-Secret"},
         "notes": ["PostgreSQL is the system of record.", "Outbox events are committed in the same transaction as CRM changes.", "Use a secure tunnel for n8n Cloud; never expose PostgreSQL publicly."],
     }

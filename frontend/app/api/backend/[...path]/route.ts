@@ -6,7 +6,7 @@ async function proxy(request: Request, context: RouteContext) {
   const base = process.env.CRM_API_URL;
   const apiKey = process.env.CRM_API_KEY;
   if (!base || !apiKey) {
-    return NextResponse.json({ detail: 'CRM_API_URL and CRM_API_KEY must be configured in the frontend deployment environment' }, { status: 503 });
+    return NextResponse.json({ detail: 'CRM_API_URL and CRM_API_KEY must be configured in frontend/.env.local' }, { status: 503 });
   }
 
   const { path } = await context.params;

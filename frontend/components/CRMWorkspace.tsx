@@ -32,7 +32,6 @@ export default function CRMWorkspace({ section }: { section: Section }) {
   const [activities, setActivities] = useState<Activity[]>([]);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
-  const [taskStatusFilter, setTaskStatusFilter] = useState('');
   const [crmTab, setCrmTab] = useState<'companies' | 'contacts'>('companies');
   const [showForm, setShowForm] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -54,14 +53,13 @@ export default function CRMWorkspace({ section }: { section: Section }) {
         const [co, ct] = await Promise.all([request<Company[]>('companies'), request<Contact[]>('contacts')]);
         setCompanies(co); setContacts(ct);
       } else if (section === 'tasks') {
-        const taskQuery = taskStatusFilter ? `tasks?status=${encodeURIComponent(taskStatusFilter)}` : 'tasks';
-        const [taskRows, leadRows] = await Promise.all([request<Task[]>(taskQuery), request<Lead[]>('leads')]);
+        const [taskRows, leadRows] = await Promise.all([request<Task[]>('tasks'), request<Lead[]>('leads')]);
         setTasks(taskRows); setLeads(leadRows);
       } else if (section === 'activities') {
         setActivities(await request<Activity[]>('activities'));
       }
     } catch (e) { setError(e instanceof Error ? e.message : t('apiError')); }
-  }, [section, query, statusFilter, taskStatusFilter, t]);
+  }, [section, query, statusFilter, t]);
 
   useEffect(() => { const timer = setTimeout(() => { void refresh(); }, 180); return () => clearTimeout(timer); }, [refresh]);
 
@@ -157,15 +155,7 @@ export default function CRMWorkspace({ section }: { section: Section }) {
         {crmTab === 'companies' ? <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{t('companyName')}</th><th>{t('industry')}</th><th>{t('email')}</th><th>{t('phone')}</th><th>{t('websiteUrl')}</th><th>{t('actions')}</th></tr></thead><tbody>{companies.map(c => <tr key={c.id}><td>{c.name}</td><td>{c.industry || '—'}</td><td>{c.email || '—'}</td><td>{c.phone || '—'}</td><td>{c.website || '—'}</td><td><div className="row-actions"><button className="edit-icon" onClick={() => beginEdit('company', c)} title={t('edit')}><Save size={14} /></button><button className="danger-icon" onClick={() => void deleteRecord('companies', c.id)} title={t('delete')}><Trash2 size={14} /></button></div></td></tr>)}{companies.length === 0 && <tr><td colSpan={6} className="empty-state">{t('noRecords')}</td></tr>}</tbody></table></div>
         : <div className="data-table-wrap"><table className="data-table"><thead><tr><th>{t('name')}</th><th>{t('jobTitle')}</th><th>{t('email')}</th><th>{t('phone')}</th><th>{t('actions')}</th></tr></thead><tbody>{contacts.map(c => <tr key={c.id}><td>{c.full_name}</td><td>{c.job_title || '—'}</td><td>{c.email || '—'}</td><td>{c.phone || '—'}</td><td><div className="row-actions"><button className="edit-icon" onClick={() => beginEdit('contact', c)} title={t('edit')}><Save size={14} /></button><button className="danger-icon" onClick={() => void deleteRecord('contacts', c.id)} title={t('delete')}><Trash2 size={14} /></button></div></td></tr>)}{contacts.length === 0 && <tr><td colSpan={5} className="empty-state">{t('noRecords')}</td></tr>}</tbody></table></div>}</section>}
 
-      {section === 'tasks' && <section className="panel module-panel">
-        <div className="module-toolbar"><h2>{t('allTasks')} ({tasks.length})</h2><div className="filter-box"><Filter size={14} /><select value={taskStatusFilter} onChange={e => setTaskStatusFilter(e.target.value)}><option value="">{t('allTasks')}</option><option value="pending">{t('pending')}</option><option value="in_progress">{t('inProgress')}</option><option value="completed">{t('completed')}</option><option value="cancelled">{t('cancelled')}</option></select></div></div>
-        <div className="task-list">{tasks.map(task => <div className="task-list-row" key={task.id}>
-          <button className={`task-complete ${task.status === 'completed' ? 'done' : ''}`} onClick={() => void completeTask(task)} title={t('markComplete')}><Check size={15} /></button>
-          <div className="task-list-main"><Link className="task-title-link" href={`/tasks/${task.id}`}><b className={task.status === 'completed' ? 'task-done' : ''}>{task.title}</b></Link><small>{task.lead_id ? <Link href={`/leads/${task.lead_id}`} className="task-lead-link">{task.lead_name || t('lead')}</Link> : t('noLinkedLead')} · {task.due_at ? date(task.due_at) : t('noDueDate')}</small></div>
-          <span className={`priority ${task.priority}`}>{t(task.priority as 'low' | 'medium' | 'high')}</span>
-          <select className="inline-select task-status-select" aria-label={t('status')} value={task.status} onChange={e => void request(`tasks/${task.id}`, {method:'PATCH', body:JSON.stringify({status:e.target.value})}).then(refresh).catch(err => setError(err instanceof Error ? err.message : t('updateFailed')))}><option value="pending">{t('pending')}</option><option value="in_progress">{t('inProgress')}</option><option value="completed">{t('completed')}</option><option value="cancelled">{t('cancelled')}</option></select>
-          <div className="row-actions"><Link className="edit-icon task-view-link" href={`/tasks/${task.id}`} title={t('viewDetails')}><ArrowUpRight size={14} /></Link><button className="edit-icon" onClick={() => beginEdit('task', task)} title={t('edit')}><Save size={14} /></button><button className="danger-icon" onClick={() => void deleteRecord('tasks', task.id)} title={t('delete')}><Trash2 size={14} /></button></div>
-        </div>)}{tasks.length === 0 && <div className="empty-state">{t('noRecords')}</div>}</div></section>}
+      {section === 'tasks' && <section className="panel module-panel"><div className="module-toolbar"><h2>{t('allTasks')} ({tasks.length})</h2></div><div className="task-list">{tasks.map(task => <div className="task-list-row" key={task.id}><button className={`task-complete ${task.status === 'completed' ? 'done' : ''}`} onClick={() => void completeTask(task)} title={t('markComplete')}><Check size={15} /></button><div className="task-list-main"><Link href={`/tasks/${task.id}`} className={`task-record-link ${task.status === 'completed' ? 'task-done' : ''}`}>{task.title}</Link><small>{task.lead_name || t('tasks')} · {task.due_at ? date(task.due_at) : '—'}</small></div><span className={`priority ${task.priority}`}>{t(task.priority as 'low' | 'medium' | 'high')}</span><span className="task-state">{taskStatusLabel(task.status)}</span><div className="row-actions"><button className="edit-icon" onClick={() => beginEdit('task', task)} title={t('edit')}><Save size={14} /></button><button className="danger-icon" onClick={() => void deleteRecord('tasks', task.id)} title={t('delete')}><Trash2 size={14} /></button></div></div>)}{tasks.length === 0 && <div className="empty-state">{t('noRecords')}</div>}</div></section>}
 
       {section === 'activities' && <section className="panel module-panel"><div className="module-toolbar"><h2>{t('activities')}</h2><span className="period-pill">{activities.length}</span></div><div className="activity-list">{activities.map(activity => <div className="activity-item" key={activity.id}><span className="activity-marker"><Clock3 size={15} /></span><div><b>{activity.lead_name}</b><small>{t(activity.activity_type === 'email' ? 'emailActivity' : activity.activity_type === 'call' ? 'call' : activity.activity_type === 'meeting' ? 'meeting' : activity.activity_type === 'message' ? 'messageActivity' : activity.activity_type === 'system' ? 'system' : 'note')} · {date(activity.created_at)}</small><p>{activity.description}</p></div><Link href={`/leads/${activity.lead_id}`} className="subtle-link">{t('lead')} <ArrowUpRight size={13} /></Link></div>)}{activities.length === 0 && <div className="empty-state">{t('noActivities')}</div>}</div></section>}
 

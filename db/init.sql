@@ -32,9 +32,9 @@ CREATE TABLE IF NOT EXISTS leads (
   email VARCHAR(255),
   phone VARCHAR(50),
   company VARCHAR(180),
-  telegram_chat_id VARCHAR(80),
   company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL,
   contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL,
+  telegram_chat_id VARCHAR(80),
   source VARCHAR(40) NOT NULL DEFAULT 'manual',
   source_event_id VARCHAR(120),
   message TEXT,
@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   priority VARCHAR(20) NOT NULL DEFAULT 'medium',
   status VARCHAR(30) NOT NULL DEFAULT 'pending',
   assigned_to VARCHAR(160),
+  requires_review BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   deleted_at TIMESTAMPTZ

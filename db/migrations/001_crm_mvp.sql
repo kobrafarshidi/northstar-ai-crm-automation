@@ -12,8 +12,8 @@ CREATE TABLE IF NOT EXISTS contacts (
 );
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS company_id BIGINT REFERENCES companies(id) ON DELETE SET NULL;
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS contact_id BIGINT REFERENCES contacts(id) ON DELETE SET NULL;
-ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_event_id VARCHAR(120);
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS telegram_chat_id VARCHAR(80);
+ALTER TABLE leads ADD COLUMN IF NOT EXISTS source_event_id VARCHAR(120);
 ALTER TABLE leads ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_leads_source_event_id ON leads(source_event_id) WHERE source_event_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS tasks (
@@ -34,3 +34,23 @@ CREATE TABLE IF NOT EXISTS outbox_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), published_at TIMESTAMPTZ
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_pending ON outbox_events(status, created_at);
+
+
+-- Version 002: operational CRM modules and Telegram intake metadata.
+CREATE TABLE IF NOT EXISTS campaigns (
+  id BIGSERIAL PRIMARY KEY,
+  name VARCHAR(180) NOT NULL,
+  channel VARCHAR(20) NOT NULL DEFAULT 'email',
+  status VARCHAR(20) NOT NULL DEFAULT 'draft',
+  description TEXT,
+  starts_at TIMESTAMPTZ,
+  ends_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  deleted_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_campaigns_status ON campaigns(status);
+
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS review_decision VARCHAR(20) NOT NULL DEFAULT 'pending';
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS requires_review BOOLEAN NOT NULL DEFAULT FALSE;
+UPDATE tasks SET requires_review=TRUE WHERE review_decision='pending' AND title ILIKE 'Human review required%';

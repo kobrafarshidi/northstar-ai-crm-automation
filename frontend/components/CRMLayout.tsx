@@ -53,7 +53,7 @@ export default function CRMLayout({ children }: { children: React.ReactNode }) {
         <header className="topbar">
           <div className="topbar-left"><span className="status-dot" /> <span>{t('workspace')} / {pathname === '/' ? t('dashboard') : pathname.split('/')[1]}</span></div>
           <div className="topbar-right">
-            <span className="environment-pill">● LOCAL ENVIRONMENT</span>
+            <span className="environment-pill">● {process.env.NEXT_PUBLIC_APP_ENV || "WORKSPACE"}</span>
             <div className="language-toggle" aria-label="Language">
               <button className={language === 'en' ? 'selected' : ''} onClick={() => setLanguage('en')}>EN</button>
               <button className={language === 'fa' ? 'selected' : ''} onClick={() => setLanguage('fa')}>FA</button>
