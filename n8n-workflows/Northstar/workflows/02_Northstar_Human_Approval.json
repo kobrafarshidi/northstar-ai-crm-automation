@@ -1,0 +1,135 @@
+{
+  "name": "Northstar - 02 Human Approval (Intake Scaffold)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "northstar-approval-request",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "d98999ef-ddd4-4935-abb7-2861dfd1015c",
+      "name": "Webhook - Approval Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const d = $input.first().json.body ?? $input.first().json;\nif (d.lead_id === undefined || !d.event_id) throw new Error('lead_id and event_id are required');\nconst leadId = Number(d.lead_id); if (!Number.isInteger(leadId) || leadId <= 0) throw new Error('lead_id must be a positive integer');\nreturn [{json:{lead_id:leadId,event_id:String(d.event_id),requested_action:String(d.recommended_action ?? 'Review lead manually'),approval_status:'pending',received_at:new Date().toISOString()}}];"
+      },
+      "id": "7c0f6fdc-7077-49b4-a4b1-6b4a9a6a96bb",
+      "name": "Validate Approval Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "approval-status",
+              "name": "approval_status",
+              "value": "pending",
+              "type": "string"
+            },
+            {
+              "id": "message",
+              "name": "message",
+              "value": "Approval request received. No decision has been recorded; connect a secure approval UI and CRM persistence endpoint before production.",
+              "type": "string"
+            },
+            {
+              "id": "lead_id",
+              "name": "lead_id",
+              "value": "={{$json.lead_id}}",
+              "type": "number"
+            },
+            {
+              "id": "event_id",
+              "name": "event_id",
+              "value": "={{$json.event_id}}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b589648a-9a91-4ef0-8661-b97709cacf79",
+      "name": "Prepare Approval Response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{$json}}",
+        "options": {}
+      },
+      "id": "4889a10b-be5f-4f70-b6a5-ba81d84d5970",
+      "name": "Respond - Pending Approval",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1020,
+        300
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Approval Request": {
+      "main": [
+        [
+          {
+            "node": "Validate Approval Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Approval Request": {
+      "main": [
+        [
+          {
+            "node": "Prepare Approval Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Approval Response": {
+      "main": [
+        [
+          {
+            "node": "Respond - Pending Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "bf7a6a46-99c0-4dfc-8f8a-5bf524271add",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

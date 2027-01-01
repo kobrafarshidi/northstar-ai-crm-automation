@@ -1,0 +1,131 @@
+{
+  "name": "Northstar - 03 Follow-up Scheduler (Read-only)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "a473f164-beae-4a29-8ce7-f4a8156a5d85",
+      "name": "Schedule - Daily Follow-up",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://YOUR_CRM_BASE_URL/api/tasks",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-Key",
+              "value": "REPLACE_WITH_N8N_CREDENTIAL"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "974c2c29-6472-4e40-ac4b-59e6e380784a",
+      "name": "Get CRM Tasks",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        500,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const now = Date.now();\nconst rows = $input.all().flatMap(x => Array.isArray(x.json) ? x.json : (Array.isArray(x.json.data) ? x.json.data : (Array.isArray(x.json.items) ? x.json.items : [x.json])));\nconst due = rows.filter(t => !['completed','cancelled'].includes(String(t.status ?? '').toLowerCase()) && t.due_at && Number.isFinite(Date.parse(t.due_at)) && Date.parse(t.due_at) <= now);\nreturn due.map(t => ({json:{task_id:t.id ?? t.task_id,lead_id:t.lead_id ?? null,title:t.title ?? t.name ?? 'Untitled task',due_at:t.due_at,status:t.status ?? 'unknown'}}));"
+      },
+      "id": "a5f988ba-dd2b-4ff8-a0bc-2657f751df6d",
+      "name": "Filter Due Tasks",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const tasks = $input.all().map(x => x.json);\nreturn [{json:{checked_at:new Date().toISOString(),due_task_count:tasks.length,due_tasks:tasks,notice:'Read-only report. No customer messages or CRM task updates are sent by this workflow.'}}];"
+      },
+      "id": "7d088e16-327e-4d2a-b299-171e398f9cfe",
+      "name": "Prepare Due Task Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        300
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule - Daily Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Get CRM Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get CRM Tasks": {
+      "main": [
+        [
+          {
+            "node": "Filter Due Tasks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Due Tasks": {
+      "main": [
+        [
+          {
+            "node": "Prepare Due Task Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "e2745c4c-4d48-4410-a9e5-910310a367d2",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

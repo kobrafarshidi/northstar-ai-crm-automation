@@ -1,0 +1,76 @@
+{
+  "name": "Northstar - 05 Error Handling",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e63cde1f-4d2d-4b28-90bd-19410b5acf02",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        240,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const e = $input.first().json;\nconst workflow = e.workflow?.name ?? e.workflow?.id ?? 'unknown';\nconst execution = e.execution ?? {};\nreturn [{json:{workflow,workflow_id:e.workflow?.id ?? null,execution_id:execution.id ?? null,last_node:execution.lastNodeExecuted ?? null,error_message:execution.error?.message ?? e.error?.message ?? 'Unknown workflow error',error_stack:execution.error?.stack ?? e.error?.stack ?? null,occurred_at:new Date().toISOString(),handling_status:'captured_for_review'}}];"
+      },
+      "id": "212cf290-8ebf-4894-9bd0-57348614f0fc",
+      "name": "Format Error Details",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "0cd2018e-a95e-4df8-91c4-c8269ff1185e",
+      "name": "Error Details - Execution Output",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        760,
+        300
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Error Details": {
+      "main": [
+        [
+          {
+            "node": "Error Details - Execution Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "9859bd58-3863-4353-86e8-c33ff7729e02",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
